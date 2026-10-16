@@ -8,7 +8,7 @@ This repository is being implemented independently. No source code, boot code, b
 
 Phase 1 uses i386 protected mode, the Multiboot 1 handoff, and GRUB 2. GRUB handles BIOS boot and entering the kernel, leaving the project to focus on kernel initialization. This keeps the first build small and debuggable. The trade-off is a dependency on GRUB image tools and a 32-bit address space. QEMU's software emulation can run the kernel without hardware virtualization.
 
-The kernel defines its own GDT and IDT after entry, uses VGA text memory and COM1 serial output, configures the 8259 PIC and PIT, and reads the Multiboot memory map to seed a small aligned bump allocator. The allocator has no free operation yet and is only a Phase 1 foundation.
+The kernel defines its own GDT and IDT after entry, uses VGA text memory and a COM1 serial console, configures the 8259 PIC and PIT, and reads the Multiboot memory map to seed a small aligned bump allocator. The allocator has no free operation yet. The command line accepts input through the emulated serial terminal, which works with QEMU's `-serial stdio` even when graphical display is disabled.
 
 ## Build in Ubuntu under WSL
 
@@ -34,21 +34,27 @@ Boot it in QEMU with serial output in the terminal:
 make run
 ```
 
-The kernel prints startup information and a timer tick line every second. Press `Ctrl+A`, then `X` to quit QEMU.
+The kernel prints startup information and opens an interactive `adaptiveos>` prompt in the terminal. Type a command and press Enter. Press `Ctrl+A`, then `X` to quit QEMU.
 
 ## Phase status
 
-### Phase 1 — Bootable kernel
+### Phase 1 — Bootable kernel (complete)
 
 Implemented: Multiboot entry, private GDT, IDT exception gates, serial and VGA startup output, PIC/PIT initialization, a periodic timer interrupt, Multiboot memory-map inspection, and a bounded bump allocator foundation.
 
-Not yet implemented: interactive keyboard console, task structures, context switching, schedulers, or performance counters. These will begin only after the Phase 1 image builds and boots successfully in WSL/QEMU.
+### Phase 2 — Functional kernel console (ready for user verification)
+
+Implemented commands: `help`, `clear`, `about`, `ticks`, and `meminfo`. `meminfo` reports the actual allocator arena size, allocated bytes, and remaining bytes derived from the Multiboot usable-memory entry. `tasks`, `schedinfo`, and `schedmode` respond that their subsystems are unavailable. Unknown commands receive an explicit error. Input supports Enter, backspace, and a bounded 127-character line over the COM1 serial terminal.
+
+Not yet implemented: task structures, context switching, schedulers, and scheduler performance counters. The console receives typed characters over the emulated UART rather than a PS/2 keyboard driver.
 
 ### Testing
 
-Phase 1 was built in WSL using GCC 13.3 and GNU ld 2.42. The kernel and both assembly files compiled and linked. A direct QEMU Multiboot boot with 128 MiB RAM printed the startup banner, reported an available bump-allocator range of 133,005,312 bytes, and emitted timer interrupts at ticks 100 and 200. QEMU was stopped after this smoke check.
+Phase 1 was built in WSL using GCC 13.3 and GNU ld 2.42. A direct QEMU Multiboot boot with 128 MiB RAM printed the startup banner and reported an available bump-allocator range of 133,005,312 bytes. The user also confirmed a boot with timer ticks advancing through 400.
 
-The ISO build is not yet verified: this WSL installation does not currently have `grub-file`, `grub-mkrescue`, or `xorriso`. Install the listed packages and run `make` / `make run` to verify the GRUB ISO path. The user should independently repeat the Phase 1 check in WSL before the next milestone.
+Phase 2 was built in WSL and booted in QEMU with 128 MiB RAM. A serial-input smoke test exercised `help`, `about`, `ticks`, `meminfo`, the unavailable subsystem responses, and an unknown command. `ticks` reported the running timer at 100 Hz. QEMU input should be sent after the prompt appears; characters sent before UART initialization may be lost.
+
+The ISO build is not yet verified: this WSL installation does not currently have `grub-file`, `grub-mkrescue`, or `xorriso`. Install the listed packages and run `make` / `make run` to verify the GRUB ISO path. The direct QEMU kernel target used for the phase checks is `make run-kernel`.
 
 ## Dependencies and licenses
 
@@ -60,8 +66,8 @@ The ISO build is not yet verified: this WSL installation does not currently have
 
 ## Planned milestones
 
-1. Bootable kernel and startup output (current phase).
-2. Functional kernel command line and keyboard input.
+1. Bootable kernel and startup output (complete).
+2. Functional kernel command line over serial (current phase).
 3. Task lifecycle and timer-driven context switching with round-robin scheduling.
 4. Adaptive scheduling and measured statistics.
 5. One additional feature selected to fit the verified kernel architecture.

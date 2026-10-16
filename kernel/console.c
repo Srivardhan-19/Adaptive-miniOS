@@ -37,6 +37,14 @@ static void serial_putc(char ch)
 	outb(COM1, (u8)ch);
 }
 
+int serial_read_nonblocking(char *value)
+{
+	if ((inb(COM1 + 5) & 0x01) == 0)
+		return 0;
+	*value = (char)inb(COM1);
+	return 1;
+}
+
 void serial_write(const char *text)
 {
 	while (*text) {
@@ -74,32 +82,59 @@ void serial_write_dec(u32 value)
 void console_clear(void)
 {
 	u32 i;
+	serial_write("\033[2J\033[H");
 	for (i = 0; i < VGA_COLS * VGA_ROWS; i++)
 		VGA_TEXT[i] = ((u16)VGA_ATTR << 8) | ' ';
 	cursor = 0;
 }
 
+void console_putc(char ch)
+{
+	u32 i;
+	if (ch == '\n')
+		serial_putc('\r');
+	serial_putc(ch);
+	if (ch == '\r')
+		return;
+	if (ch == '\n') {
+		cursor = ((cursor / VGA_COLS) + 1) * VGA_COLS;
+	} else if (ch == '\b' || (u8)ch == 0x7F) {
+		if (cursor > 0) {
+			cursor--;
+			VGA_TEXT[cursor] = ((u16)VGA_ATTR << 8) | ' ';
+		}
+	} else if (cursor < VGA_COLS * VGA_ROWS) {
+		VGA_TEXT[cursor++] = ((u16)VGA_ATTR << 8) | (u8)ch;
+	}
+	if (cursor >= VGA_COLS * VGA_ROWS) {
+		for (i = 0; i < VGA_COLS * (VGA_ROWS - 1); i++)
+			VGA_TEXT[i] = VGA_TEXT[i + VGA_COLS];
+		for (; i < VGA_COLS * VGA_ROWS; i++)
+			VGA_TEXT[i] = ((u16)VGA_ATTR << 8) | ' ';
+		cursor = VGA_COLS * (VGA_ROWS - 1);
+	}
+}
+
 void console_write(const char *text)
 {
-	serial_write(text);
-	while (*text) {
-		char ch = *text++;
-		if (ch == '\r')
-			continue;
-		if (ch == '\n') {
-			cursor = ((cursor / VGA_COLS) + 1) * VGA_COLS;
-		} else if (cursor < VGA_COLS * VGA_ROWS) {
-			VGA_TEXT[cursor++] = ((u16)VGA_ATTR << 8) | (u8)ch;
-		}
-		if (cursor >= VGA_COLS * VGA_ROWS) {
-			u32 i;
-			for (i = 0; i < VGA_COLS * (VGA_ROWS - 1); i++)
-				VGA_TEXT[i] = VGA_TEXT[i + VGA_COLS];
-			for (; i < VGA_COLS * VGA_ROWS; i++)
-				VGA_TEXT[i] = ((u16)VGA_ATTR << 8) | ' ';
-			cursor = VGA_COLS * (VGA_ROWS - 1);
-		}
+	while (*text)
+		console_putc(*text++);
+}
+
+void console_write_dec(u32 value)
+{
+	char digits[10];
+	u32 count = 0;
+	if (value == 0) {
+		console_putc('0');
+		return;
 	}
+	while (value && count < sizeof(digits)) {
+		digits[count++] = (char)('0' + value % 10);
+		value /= 10;
+	}
+	while (count)
+		console_putc(digits[--count]);
 }
 
 /* Called once before kernel_main prints anything. */

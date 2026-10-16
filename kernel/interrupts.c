@@ -91,12 +91,12 @@ static volatile u32 ticks;
 void timer_interrupt(void)
 {
 	ticks++;
-	if (ticks % 100 == 0) {
-		serial_write("[timer] ticks=");
-		serial_write_dec(ticks);
-		serial_write("\n");
-	}
 	outb(0x20, 0x20);
+}
+
+u32 timer_ticks(void)
+{
+	return ticks;
 }
 
 void exception_dispatch(u32 vector, u32 error)

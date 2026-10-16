@@ -17,8 +17,7 @@ void kernel_main(u32 multiboot_magic, u32 multiboot_info)
 	memory_init(multiboot_magic, multiboot_info);
 	timer_init();
 	console_write("CPU tables, exception gates, memory map, and PIT initialized.\n");
-	console_write("Phase 1 boot milestone reached. Timer runs at 100 Hz.\n");
+	console_write("Phase 2 kernel console ready. Timer runs at 100 Hz.\n");
 	__asm__ volatile ("sti");
-	for (;;)
-		__asm__ volatile ("hlt");
+	shell_run();
 }
