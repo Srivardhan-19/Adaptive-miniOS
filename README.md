@@ -55,9 +55,20 @@ Round Robin selects the next runnable task in ID order. Its quantum defaults to 
 
 This is kernel-level multitasking only: there is no user mode, process address-space isolation, blocking I/O, or task wakeup queue yet. CPU and runnable waiting time use 10 ms timer-tick resolution, so short bursts below one tick are not fully represented. Worker stacks are 4 KiB, and the current bump allocator cannot reclaim them; the task table allows 16 lifetime task IDs including the shell.
 
-### Phase 3.5 — Serial command history (ready for user verification)
+### Phase 3.5 — Serial command history (complete)
 
 The serial shell recognizes the usual ANSI up/down escape sequences. Up recalls up to eight recent nonempty commands; down moves toward newer entries and restores the partially typed draft when leaving history navigation. Recalled lines can be edited at the end with backspace and executed normally. Left/right cursor editing and persistent history across reboots are not implemented.
+
+### Phase 4 — Adaptive scheduling and measured statistics (implementation complete; awaiting WSL verification)
+
+Round Robin remains the default and comparison policy. `schedmode rr` and `schedmode adaptive` switch policies; `schedmode` reports the current one. `schedquantum [1..100]` controls the base quantum. The adaptive policy assigns a per-task quantum when selecting a runnable task:
+
+1. At the end of a dispatch, update the task's recent CPU burst and voluntary-yield percentage using an integer EWMA: `(3 * previous + sample + 2) / 4`. CPU burst is measured from timer-accounted CPU ticks. Yield samples are 100 for a dispatch that ended in a voluntary yield and 0 otherwise.
+2. For a recently yielding task (smoothed yield percentage at least 60%), choose half the base quantum, with a minimum of one tick.
+3. For a CPU-bound task (smoothed CPU burst at least 75% of the base quantum and yield percentage at most 25%), choose up to twice the base quantum, capped at 100 ticks.
+4. If the task's runnable wait age has reached four base quanta, use the base quantum. This prevents extended CPU-bound quanta from being applied to a task that has waited too long. Selection itself remains cyclic Round Robin, so every ready task is eventually selected; the adaptive policy changes dispatch length rather than selection order.
+
+All calculations use bounded integer operations in the scheduling path. Measurements use 10 ms PIT ticks and EWMAs, so they react gradually and do not capture sub-tick bursts. The scheduler has no priority classes or separate interactive queues. `tasks` reports per-task CPU ticks, accumulated runnable wait ticks, yields, selections, current assigned quantum, smoothed CPU burst, and smoothed yield percentage. `schedinfo` distinguishes scheduling decisions from actual context switches and reports the current policy, base/current quantum, and adaptive quantum changes. The console task sleeps until a timer interrupt while waiting for serial input, so idle time is not counted as CPU time; UART input is still polled at 100 Hz.
 
 ### Testing
 
@@ -67,7 +78,9 @@ Phase 2 was built in WSL and booted in QEMU with 128 MiB RAM. A serial-input smo
 
 Phase 3 was built and exercised in WSL/QEMU with 128 MiB RAM. The smoke sequence launched CPU-bound and yielding tasks, listed them, queried scheduler counters, stopped a task, then launched a finite task and confirmed it reached `TERMINATED`. At the default five-tick quantum, one snapshot reported 44 scheduling decisions and 40 actual context switches. A second run set the quantum to one tick, rejected an invalid value of 101, and reported 140 decisions and 127 actual switches while the workloads were active. These are functional smoke-test observations, not comparative performance results. The user confirmed Phase 3 in WSL.
 
-Phase 3.5 was built and booted in QEMU. A serial-input sequence verified up recall, down navigation, restoring a partially typed command, and executing recalled history. History is currently in-memory only and holds at most eight commands.
+Phase 3.5 was built and booted in QEMU. A serial-input sequence verified up recall, down navigation, restoring a partially typed command, and executing recalled history. History is currently in-memory only and holds at most eight commands. The user confirmed this checkpoint in WSL.
+
+Phase 4 was rebuilt and booted through `make run-kernel` in WSL/QEMU with 128 MiB RAM. A short mixed-workload run showed the baseline assigning five ticks to both test tasks; the adaptive run assigned ten ticks to the CPU-bound task (smoothed CPU burst 9 ticks) and two ticks to the yielding task (smoothed yield rate 99%). The corresponding snapshots reported 276 baseline scheduling decisions versus 138 actual context switches, and 360 adaptive decisions versus 222 actual context switches. These snapshots were taken at different times and are evidence that measurements affect assigned quanta, not a controlled performance comparison or a claim of throughput improvement. The shell's CPU tick count remained low while waiting for input. The user should repeat the comparison in their WSL environment before Phase 5 begins.
 
 The ISO build is not yet verified: this WSL installation does not currently have `grub-file`, `grub-mkrescue`, or `xorriso`. Install the listed packages and run `make` / `make run` to verify the GRUB ISO path. The direct QEMU kernel target used for the phase checks is `make run-kernel`.
 
@@ -83,7 +96,7 @@ The ISO build is not yet verified: this WSL installation does not currently have
 
 1. Bootable kernel and startup output (complete).
 2. Functional kernel command line over serial (complete).
-3. Task lifecycle and timer-driven context switching with round-robin scheduling (complete; awaiting user verification).
-3.5. Bounded serial command history (current checkpoint; awaiting user verification).
-4. Adaptive scheduling and measured statistics (next, after Phase 3.5 verification).
+3. Task lifecycle and timer-driven context switching with round-robin scheduling (complete; user verified).
+3.5. Bounded serial command history (complete; user verified).
+4. Adaptive scheduling and measured statistics (implemented; awaiting user verification).
 5. One additional feature selected to fit the verified kernel architecture.
