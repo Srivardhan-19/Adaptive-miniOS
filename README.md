@@ -59,7 +59,7 @@ This is kernel-level multitasking only: there is no user mode, process address-s
 
 The serial shell recognizes the usual ANSI up/down escape sequences. Up recalls up to eight recent nonempty commands; down moves toward newer entries and restores the partially typed draft when leaving history navigation. Recalled lines can be edited at the end with backspace and executed normally. Left/right cursor editing and persistent history across reboots are not implemented.
 
-### Phase 4 — Adaptive scheduling and measured statistics (implementation complete; awaiting WSL verification)
+### Phase 4 — Adaptive scheduling and measured statistics (complete; user verified)
 
 Round Robin remains the default and comparison policy. `schedmode rr` and `schedmode adaptive` switch policies; `schedmode` reports the current one. `schedquantum [1..100]` controls the base quantum. The adaptive policy assigns a per-task quantum when selecting a runnable task:
 
@@ -68,7 +68,7 @@ Round Robin remains the default and comparison policy. `schedmode rr` and `sched
 3. For a CPU-bound task (smoothed CPU burst at least 75% of the base quantum and yield percentage at most 25%), choose up to twice the base quantum, capped at 100 ticks.
 4. If the task's runnable wait age has reached four base quanta, use the base quantum. This prevents extended CPU-bound quanta from being applied to a task that has waited too long. Selection itself remains cyclic Round Robin, so every ready task is eventually selected; the adaptive policy changes dispatch length rather than selection order.
 
-All calculations use bounded integer operations in the scheduling path. Measurements use 10 ms PIT ticks and EWMAs, so they react gradually and do not capture sub-tick bursts. The scheduler has no priority classes or separate interactive queues. `tasks` reports per-task CPU ticks, accumulated runnable wait ticks, yields, selections, current assigned quantum, smoothed CPU burst, and smoothed yield percentage. `schedinfo` distinguishes scheduling decisions from actual context switches and reports the current policy, base/current quantum, and adaptive quantum changes. The console task sleeps until a timer interrupt while waiting for serial input, so idle time is not counted as CPU time; UART input is still polled at 100 Hz.
+All calculations use bounded integer operations in the scheduling path. Measurements use 10 ms PIT ticks and EWMAs, so they react gradually and do not capture sub-tick bursts. The scheduler has no priority classes or separate interactive queues. `tasks` reports per-task CPU ticks, accumulated runnable wait ticks, yields, selections, current assigned quantum, smoothed CPU burst, and smoothed yield percentage. Its columns are padded from the current task snapshot so headers and values align as values grow. `schedinfo` distinguishes scheduling decisions from actual context switches and reports the current policy, base/current quantum, and adaptive quantum changes. The console task sleeps until a timer interrupt while waiting for serial input, so idle time is not counted as CPU time; UART input is still polled at 100 Hz.
 
 ### Testing
 
@@ -80,7 +80,7 @@ Phase 3 was built and exercised in WSL/QEMU with 128 MiB RAM. The smoke sequence
 
 Phase 3.5 was built and booted in QEMU. A serial-input sequence verified up recall, down navigation, restoring a partially typed command, and executing recalled history. History is currently in-memory only and holds at most eight commands. The user confirmed this checkpoint in WSL.
 
-Phase 4 was rebuilt and booted through `make run-kernel` in WSL/QEMU with 128 MiB RAM. A short mixed-workload run showed the baseline assigning five ticks to both test tasks; the adaptive run assigned ten ticks to the CPU-bound task (smoothed CPU burst 9 ticks) and two ticks to the yielding task (smoothed yield rate 99%). The corresponding snapshots reported 276 baseline scheduling decisions versus 138 actual context switches, and 360 adaptive decisions versus 222 actual context switches. These snapshots were taken at different times and are evidence that measurements affect assigned quanta, not a controlled performance comparison or a claim of throughput improvement. The shell's CPU tick count remained low while waiting for input. The user should repeat the comparison in their WSL environment before Phase 5 begins.
+Phase 4 was rebuilt and booted through `make run-kernel` in WSL/QEMU with 128 MiB RAM. A short mixed-workload run showed the baseline assigning five ticks to both test tasks; the adaptive run assigned ten ticks to the CPU-bound task (smoothed CPU burst 9 ticks) and two ticks to the yielding task (smoothed yield rate 99%). The corresponding snapshots reported 276 baseline scheduling decisions versus 138 actual context switches, and 360 adaptive decisions versus 222 actual context switches. These snapshots were taken at different times and are evidence that measurements affect assigned quanta, not a controlled performance comparison or a claim of throughput improvement. The shell's CPU tick count remained low while waiting for input. The user verified Phase 4 in WSL. A follow-up QEMU run verified the task-table alignment with active and terminated tasks.
 
 The ISO build is not yet verified: this WSL installation does not currently have `grub-file`, `grub-mkrescue`, or `xorriso`. Install the listed packages and run `make` / `make run` to verify the GRUB ISO path. The direct QEMU kernel target used for the phase checks is `make run-kernel`.
 
@@ -98,5 +98,7 @@ The ISO build is not yet verified: this WSL installation does not currently have
 2. Functional kernel command line over serial (complete).
 3. Task lifecycle and timer-driven context switching with round-robin scheduling (complete; user verified).
 3.5. Bounded serial command history (complete; user verified).
-4. Adaptive scheduling and measured statistics (implemented; awaiting user verification).
-5. One additional feature selected to fit the verified kernel architecture.
+4. Adaptive scheduling and measured statistics (complete; user verified).
+5. Performance monitoring (core counters implemented and verified alongside Phase 4; a safe reset/snapshot command is not implemented).
+6. One additional OS feature (not started; select after the user approves the next phase).
+7. Full workload comparison and expanded stability/fairness test matrix (partially exercised; not complete).
