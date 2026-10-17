@@ -1,6 +1,5 @@
 #include "kernel.h"
 
-#define MAX_TASKS 16
 #define TASK_STACK_BYTES 4096
 #define DEFAULT_QUANTUM_TICKS 5
 #define MAX_QUANTUM_TICKS 100

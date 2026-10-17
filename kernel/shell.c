@@ -154,6 +154,53 @@ static const char *state_name(enum task_state state)
 	}
 }
 
+static u32 text_width(const char *text)
+{
+	u32 width = 0;
+	while (text[width])
+		width++;
+	return width;
+}
+
+static u32 decimal_width(u32 value)
+{
+	u32 width = 1;
+	while (value >= 10) {
+		value /= 10;
+		width++;
+	}
+	return width;
+}
+
+static void write_text_cell(const char *text, u32 width)
+{
+	u32 length = text_width(text);
+	u32 i;
+	console_write(text);
+	for (i = length; i < width; i++)
+		console_putc(' ');
+}
+
+static void write_right_text_cell(const char *text, u32 width)
+{
+	u32 length = text_width(text);
+	while (length < width) {
+		console_putc(' ');
+		length++;
+	}
+	console_write(text);
+}
+
+static void write_number_cell(u32 value, u32 width)
+{
+	u32 digits = decimal_width(value);
+	while (digits < width) {
+		console_putc(' ');
+		digits++;
+	}
+	console_write_dec(value);
+}
+
 static void command_help(void)
 {
 	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once], stop <id>, yield, schedinfo, schedmode [rr|adaptive], schedquantum [ticks]\n");
@@ -178,32 +225,51 @@ static void command_meminfo(void)
 
 static void command_tasks(void)
 {
+	static const char *const headers[] = {
+		"ID", "STATE", "NAME", "CPU", "WAIT", "YIELDS", "SELECT", "Q", "CPU_AVG", "YIELD%"
+	};
+	struct task_info tasks[MAX_TASKS];
+	u32 widths[10] = { 2, 5, 4, 3, 4, 6, 6, 1, 7, 6 };
+	u32 count = task_count();
 	u32 i;
-	struct task_info info;
-	console_write("ID STATE       NAME      CPU WAIT YIELDS SELECT Q CPU_AVG YIELD%\n");
-	for (i = 0; i < task_count(); i++) {
-		if (!task_get_info(i, &info))
+	if (count > MAX_TASKS)
+		count = MAX_TASKS;
+	for (i = 0; i < count; i++) {
+		if (!task_get_info(i, &tasks[i]))
 			continue;
-		console_write_dec(info.id);
-		console_write(" ");
-		console_write(state_name(info.state));
-		console_write(" ");
-		console_write(info.name);
-		console_write(" ");
-		console_write_dec(info.cpu_ticks);
-		console_write(" ");
-		console_write_dec(info.waiting_ticks);
-		console_write(" ");
-		console_write_dec(info.yields);
-		console_write(" ");
-		console_write_dec(info.selections);
-		console_write(" ");
-		console_write_dec(info.quantum_ticks);
-		console_write(" ");
-		console_write_dec(info.recent_cpu_ticks);
-		console_write(" ");
-		console_write_dec(info.recent_yield_percent);
-		console_write("\n");
+		if (text_width(state_name(tasks[i].state)) > widths[1])
+			widths[1] = text_width(state_name(tasks[i].state));
+		if (text_width(tasks[i].name) > widths[2])
+			widths[2] = text_width(tasks[i].name);
+		if (decimal_width(tasks[i].id) > widths[0]) widths[0] = decimal_width(tasks[i].id);
+		if (decimal_width(tasks[i].cpu_ticks) > widths[3]) widths[3] = decimal_width(tasks[i].cpu_ticks);
+		if (decimal_width(tasks[i].waiting_ticks) > widths[4]) widths[4] = decimal_width(tasks[i].waiting_ticks);
+		if (decimal_width(tasks[i].yields) > widths[5]) widths[5] = decimal_width(tasks[i].yields);
+		if (decimal_width(tasks[i].selections) > widths[6]) widths[6] = decimal_width(tasks[i].selections);
+		if (decimal_width(tasks[i].quantum_ticks) > widths[7]) widths[7] = decimal_width(tasks[i].quantum_ticks);
+		if (decimal_width(tasks[i].recent_cpu_ticks) > widths[8]) widths[8] = decimal_width(tasks[i].recent_cpu_ticks);
+		if (decimal_width(tasks[i].recent_yield_percent) > widths[9]) widths[9] = decimal_width(tasks[i].recent_yield_percent);
+	}
+	for (i = 0; i < 10; i++) {
+		if (i == 1 || i == 2)
+			write_text_cell(headers[i], widths[i]);
+		else
+			write_right_text_cell(headers[i], widths[i]);
+		console_putc(i == 9 ? '\n' : ' ');
+	}
+	for (i = 0; i < count; i++) {
+		const char *state = state_name(tasks[i].state);
+		write_number_cell(tasks[i].id, widths[0]); console_putc(' ');
+		write_text_cell(state, widths[1]); console_putc(' ');
+		write_text_cell(tasks[i].name, widths[2]); console_putc(' ');
+		write_number_cell(tasks[i].cpu_ticks, widths[3]); console_putc(' ');
+		write_number_cell(tasks[i].waiting_ticks, widths[4]); console_putc(' ');
+		write_number_cell(tasks[i].yields, widths[5]); console_putc(' ');
+		write_number_cell(tasks[i].selections, widths[6]); console_putc(' ');
+		write_number_cell(tasks[i].quantum_ticks, widths[7]); console_putc(' ');
+		write_number_cell(tasks[i].recent_cpu_ticks, widths[8]); console_putc(' ');
+		write_number_cell(tasks[i].recent_yield_percent, widths[9]);
+		console_putc('\n');
 	}
 }
 

@@ -9,6 +9,7 @@ typedef signed int i32;
 #define PACKED __attribute__((packed))
 
 #define TASK_NAME_LENGTH 16
+#define MAX_TASKS 16
 
 enum task_state {
 	TASK_READY,
