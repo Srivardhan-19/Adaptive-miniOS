@@ -2,7 +2,8 @@
 
 #define MAX_TASKS 16
 #define TASK_STACK_BYTES 4096
-#define RR_QUANTUM_TICKS 5
+#define DEFAULT_QUANTUM_TICKS 5
+#define MAX_QUANTUM_TICKS 100
 
 struct task {
 	struct task_info info;
@@ -15,6 +16,7 @@ static struct task tasks[MAX_TASKS];
 static u32 tasks_used;
 static u32 current_index;
 static u32 quantum_remaining;
+static u32 configured_quantum;
 static u32 scheduling_decisions;
 static u32 context_switches;
 
@@ -78,7 +80,8 @@ void scheduler_init(void)
 	}
 	tasks_used = 1;
 	current_index = 0;
-	quantum_remaining = RR_QUANTUM_TICKS;
+	configured_quantum = DEFAULT_QUANTUM_TICKS;
+	quantum_remaining = configured_quantum;
 	scheduling_decisions = 0;
 	context_switches = 0;
 	tasks[0].info.id = 0;
@@ -157,7 +160,7 @@ static u32 schedule_next(u32 saved_stack, int force)
 		if (current->info.state == TASK_READY) {
 			current->info.state = TASK_RUNNING;
 			current->info.selections++;
-			quantum_remaining = RR_QUANTUM_TICKS;
+			quantum_remaining = configured_quantum;
 			return saved_stack;
 		}
 		/* The permanent console task always remains available as a fallback. */
@@ -168,7 +171,7 @@ static u32 schedule_next(u32 saved_stack, int force)
 	current_index = next_index;
 	tasks[next_index].info.state = TASK_RUNNING;
 	tasks[next_index].info.selections++;
-	quantum_remaining = RR_QUANTUM_TICKS;
+	quantum_remaining = configured_quantum;
 	if (next_index == old_index)
 		return saved_stack;
 	context_switches++;
@@ -242,7 +245,20 @@ void scheduler_get_info(struct scheduler_info *info)
 	u32 flags = irq_save();
 	info->decisions = scheduling_decisions;
 	info->context_switches = context_switches;
-	info->quantum_ticks = RR_QUANTUM_TICKS;
+	info->quantum_ticks = configured_quantum;
 	info->current_task_id = tasks[current_index].info.id;
 	irq_restore(flags);
+}
+
+int scheduler_set_quantum(u32 ticks)
+{
+	u32 flags;
+	if (ticks == 0 || ticks > MAX_QUANTUM_TICKS)
+		return 0;
+	flags = irq_save();
+	configured_quantum = ticks;
+	if (quantum_remaining > configured_quantum)
+		quantum_remaining = configured_quantum;
+	irq_restore(flags);
+	return 1;
 }

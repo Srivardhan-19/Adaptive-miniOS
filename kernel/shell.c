@@ -4,6 +4,30 @@
 
 static char input[INPUT_CAPACITY];
 
+static void cpu_worker(void *argument)
+{
+	volatile u32 work = (u32)argument;
+	for (;;)
+		work++;
+}
+
+static void yielding_worker(void *argument)
+{
+	volatile u32 work = (u32)argument;
+	for (;;) {
+		work++;
+		task_yield();
+	}
+}
+
+static void finite_worker(void *argument)
+{
+	volatile u32 work = (u32)argument;
+	u32 i;
+	for (i = 0; i < 20000000; i++)
+		work++;
+}
+
 static int strings_equal(const char *left, const char *right)
 {
 	while (*left && *right && *left == *right) {
@@ -13,16 +37,55 @@ static int strings_equal(const char *left, const char *right)
 	return *left == '\0' && *right == '\0';
 }
 
-static void print_unavailable(const char *feature)
+static char *next_word(char **cursor)
 {
-	console_write(feature);
-	console_write(" is unavailable: this subsystem has not been implemented yet.\n");
+	char *word = *cursor;
+	while (*word == ' ' || *word == '\t')
+		word++;
+	if (!*word) {
+		*cursor = word;
+		return (char *)0;
+	}
+	*cursor = word;
+	while (**cursor && **cursor != ' ' && **cursor != '\t')
+		(*cursor)++;
+	if (**cursor) {
+		**cursor = '\0';
+		(*cursor)++;
+	}
+	return word;
+}
+
+static int parse_id(const char *text, u32 *value)
+{
+	u32 number = 0;
+	if (!*text)
+		return 0;
+	while (*text) {
+		if (*text < '0' || *text > '9' || number > (0xFFFFFFFFu - (u32)(*text - '0')) / 10)
+			return 0;
+		number = number * 10 + (u32)(*text - '0');
+		text++;
+	}
+	*value = number;
+	return 1;
+}
+
+static const char *state_name(enum task_state state)
+{
+	switch (state) {
+	case TASK_READY: return "READY";
+	case TASK_RUNNING: return "RUNNING";
+	case TASK_BLOCKED: return "BLOCKED";
+	case TASK_TERMINATED: return "TERMINATED";
+	default: return "UNKNOWN";
+	}
 }
 
 static void command_help(void)
 {
-	console_write("Commands: help, clear, about, ticks, meminfo, tasks, schedinfo, schedmode\n");
-	console_write("tasks and scheduler commands will be enabled in later phases.\n");
+	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once], stop <id>, yield, schedinfo, schedmode, schedquantum [ticks]\n");
+	console_write("spawn cpu runs a CPU-bound task; yield runs a yielding task; once runs a finite task.\n");
 }
 
 static void command_meminfo(void)
@@ -41,9 +104,117 @@ static void command_meminfo(void)
 	console_write("\n");
 }
 
+static void command_tasks(void)
+{
+	u32 i;
+	struct task_info info;
+	console_write("ID  STATE       NAME             CPU_TICKS WAIT_TICKS YIELDS SELECTED\n");
+	for (i = 0; i < task_count(); i++) {
+		if (!task_get_info(i, &info))
+			continue;
+		console_write_dec(info.id);
+		console_write("   ");
+		console_write(state_name(info.state));
+		console_write("   ");
+		console_write(info.name);
+		console_write("   ");
+		console_write_dec(info.cpu_ticks);
+		console_write("        ");
+		console_write_dec(info.waiting_ticks);
+		console_write("         ");
+		console_write_dec(info.yields);
+		console_write("      ");
+		console_write_dec(info.selections);
+		console_write("\n");
+	}
+}
+
+static void command_scheduler_info(void)
+{
+	struct scheduler_info info;
+	scheduler_get_info(&info);
+	console_write("Policy: Round Robin\nTime quantum: ");
+	console_write_dec(info.quantum_ticks);
+	console_write(" ticks (10 ms per tick)\nScheduling decisions: ");
+	console_write_dec(info.decisions);
+	console_write("\nActual context switches: ");
+	console_write_dec(info.context_switches);
+	console_write("\nCurrent task ID: ");
+	console_write_dec(info.current_task_id);
+	console_write("\n");
+}
+
+static void command_scheduler_quantum(char *argument)
+{
+	struct scheduler_info info;
+	u32 ticks;
+	if (argument) {
+		if (!parse_id(argument, &ticks) || !scheduler_set_quantum(ticks)) {
+			console_write("Usage: schedquantum [1..100 ticks]\n");
+			return;
+		}
+		console_write("Round Robin quantum set to ");
+		console_write_dec(ticks);
+		console_write(" ticks.\n");
+	}
+	scheduler_get_info(&info);
+	if (!argument) {
+		console_write("Round Robin quantum: ");
+		console_write_dec(info.quantum_ticks);
+		console_write(" ticks.\n");
+	}
+}
+
+static void command_spawn(char *kind)
+{
+	u32 id;
+	task_entry_t entry;
+	const char *name;
+	if (!kind || strings_equal(kind, "cpu")) {
+		entry = cpu_worker;
+		name = "cpu";
+	} else if (strings_equal(kind, "yield")) {
+		entry = yielding_worker;
+		name = "yield";
+	} else if (strings_equal(kind, "once")) {
+		entry = finite_worker;
+		name = "once";
+	} else {
+		console_write("Usage: spawn [cpu|yield|once]\n");
+		return;
+	}
+	if (!task_create(name, entry, (void *)0, &id)) {
+		console_write("Could not create task (task limit or memory exhausted).\n");
+		return;
+	}
+	console_write("Created task ");
+	console_write_dec(id);
+	console_write(" (");
+	console_write(name);
+	console_write(").\n");
+}
+
+static void command_stop(char *argument)
+{
+	u32 id;
+	if (!argument || !parse_id(argument, &id)) {
+		console_write("Usage: stop <task-id>\n");
+		return;
+	}
+	if (task_kill(id)) {
+		console_write("Task ");
+		console_write_dec(id);
+		console_write(" marked terminated. Its stack remains reserved until a future allocator phase.\n");
+	} else {
+		console_write("Cannot stop that task (invalid ID, console task, or already terminated).\n");
+	}
+}
+
 static void run_command(char *command)
 {
 	char *end;
+	char *cursor;
+	char *verb;
 	while (*command == ' ' || *command == '\t')
 		command++;
 	end = command;
@@ -53,24 +224,47 @@ static void run_command(char *command)
 		*--end = '\0';
 	if (*command == '\0')
 		return;
-	if (strings_equal(command, "help")) {
+	cursor = command;
+	verb = next_word(&cursor);
+	if (strings_equal(verb, "help") && !next_word(&cursor)) {
 		command_help();
-	} else if (strings_equal(command, "clear")) {
+	} else if (strings_equal(verb, "clear") && !next_word(&cursor)) {
 		console_clear();
-	} else if (strings_equal(command, "about")) {
+	} else if (strings_equal(verb, "about") && !next_word(&cursor)) {
 		console_write("AdaptiveOS 0.1 — educational kernel for x86 (32-bit)\n");
-	} else if (strings_equal(command, "ticks")) {
+	} else if (strings_equal(verb, "ticks") && !next_word(&cursor)) {
 		console_write("Timer ticks at 100 Hz: ");
 		console_write_dec(timer_ticks());
 		console_write("\n");
-	} else if (strings_equal(command, "meminfo")) {
+	} else if (strings_equal(verb, "meminfo") && !next_word(&cursor)) {
 		command_meminfo();
-	} else if (strings_equal(command, "tasks")) {
-		print_unavailable("tasks");
-	} else if (strings_equal(command, "schedinfo")) {
-		print_unavailable("schedinfo");
-	} else if (strings_equal(command, "schedmode")) {
-		print_unavailable("schedmode");
+	} else if (strings_equal(verb, "tasks") && !next_word(&cursor)) {
+		command_tasks();
+	} else if (strings_equal(verb, "spawn")) {
+		char *kind = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_spawn(kind);
+		else
+			console_write("Usage: spawn [cpu|yield|once]\n");
+	} else if (strings_equal(verb, "stop")) {
+		char *id = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_stop(id);
+		else
+			console_write("Usage: stop <task-id>\n");
+	} else if (strings_equal(verb, "yield") && !next_word(&cursor)) {
+		task_yield();
+		console_write("Console task yielded the CPU.\n");
+	} else if (strings_equal(verb, "schedinfo") && !next_word(&cursor)) {
+		command_scheduler_info();
+	} else if (strings_equal(verb, "schedmode") && !next_word(&cursor)) {
+		console_write("Current policy: Round Robin. Adaptive scheduling is not implemented yet.\n");
+	} else if (strings_equal(verb, "schedquantum")) {
+		char *ticks = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_scheduler_quantum(ticks);
+		else
+			console_write("Usage: schedquantum [1..100 ticks]\n");
 	} else {
 		console_write("Unknown command: ");
 		console_write(command);
