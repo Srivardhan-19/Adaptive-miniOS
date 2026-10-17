@@ -4,12 +4,16 @@
 #define TASK_STACK_BYTES 4096
 #define DEFAULT_QUANTUM_TICKS 5
 #define MAX_QUANTUM_TICKS 100
+#define MAX_ADAPTIVE_QUANTUM_TICKS 100
 
 struct task {
 	struct task_info info;
 	u32 saved_stack;
 	task_entry_t entry;
 	void *argument;
+	u32 dispatch_cpu_ticks;
+	u32 dispatch_wait_ticks;
+	u32 yield_pending;
 };
 
 static struct task tasks[MAX_TASKS];
@@ -19,6 +23,8 @@ static u32 quantum_remaining;
 static u32 configured_quantum;
 static u32 scheduling_decisions;
 static u32 context_switches;
+static u32 adaptive_adjustments;
+static enum scheduler_policy active_policy;
 
 static u32 irq_save(void)
 {
@@ -77,6 +83,12 @@ void scheduler_init(void)
 		tasks[i].info.waiting_ticks = 0;
 		tasks[i].info.yields = 0;
 		tasks[i].info.selections = 0;
+		tasks[i].info.quantum_ticks = DEFAULT_QUANTUM_TICKS;
+		tasks[i].info.recent_cpu_ticks = 0;
+		tasks[i].info.recent_yield_percent = 0;
+		tasks[i].dispatch_cpu_ticks = 0;
+		tasks[i].dispatch_wait_ticks = 0;
+		tasks[i].yield_pending = 0;
 	}
 	tasks_used = 1;
 	current_index = 0;
@@ -84,10 +96,13 @@ void scheduler_init(void)
 	quantum_remaining = configured_quantum;
 	scheduling_decisions = 0;
 	context_switches = 0;
+	adaptive_adjustments = 0;
+	active_policy = SCHEDULER_ROUND_ROBIN;
 	tasks[0].info.id = 0;
 	tasks[0].info.state = TASK_RUNNING;
 	copy_name(tasks[0].info.name, "console");
 	tasks[0].info.selections = 1;
+	tasks[0].info.quantum_ticks = configured_quantum;
 }
 
 int task_create(const char *name, task_entry_t entry, void *argument, u32 *id_out)
@@ -112,9 +127,15 @@ int task_create(const char *name, task_entry_t entry, void *argument, u32 *id_ou
 	tasks[index].info.waiting_ticks = 0;
 	tasks[index].info.yields = 0;
 	tasks[index].info.selections = 0;
+	tasks[index].info.quantum_ticks = configured_quantum;
+	tasks[index].info.recent_cpu_ticks = 0;
+	tasks[index].info.recent_yield_percent = 0;
 	tasks[index].saved_stack = (u32)make_initial_stack(stack_memory);
 	tasks[index].entry = entry;
 	tasks[index].argument = argument;
+	tasks[index].dispatch_cpu_ticks = 0;
+	tasks[index].dispatch_wait_ticks = 0;
+	tasks[index].yield_pending = 0;
 	if (id_out)
 		*id_out = index;
 	irq_restore(flags);
@@ -146,6 +167,13 @@ static u32 schedule_next(u32 saved_stack, int force)
 			quantum_remaining--;
 			return saved_stack;
 		}
+		current->info.recent_cpu_ticks =
+			(current->info.recent_cpu_ticks * 3 +
+			 (current->info.cpu_ticks - current->dispatch_cpu_ticks) + 2) / 4;
+		current->info.recent_yield_percent =
+			(current->info.recent_yield_percent * 3 +
+			 (current->yield_pending ? 100 : 0) + 2) / 4;
+		current->yield_pending = 0;
 		current->info.state = TASK_READY;
 	}
 	scheduling_decisions++;
@@ -171,7 +199,33 @@ static u32 schedule_next(u32 saved_stack, int force)
 	current_index = next_index;
 	tasks[next_index].info.state = TASK_RUNNING;
 	tasks[next_index].info.selections++;
-	quantum_remaining = configured_quantum;
+	if (active_policy == SCHEDULER_ADAPTIVE) {
+		u32 wait_age = tasks[next_index].info.waiting_ticks -
+			tasks[next_index].dispatch_wait_ticks;
+		u32 wait_limit = configured_quantum * 4;
+		u32 adaptive_quantum = configured_quantum;
+		if (wait_age < wait_limit &&
+		    tasks[next_index].info.recent_yield_percent >= 60) {
+			adaptive_quantum = configured_quantum / 2;
+			if (adaptive_quantum == 0)
+				adaptive_quantum = 1;
+		} else if (wait_age < wait_limit &&
+			   tasks[next_index].info.recent_yield_percent <= 25 &&
+			   tasks[next_index].info.recent_cpu_ticks * 4 >=
+				configured_quantum * 3) {
+			adaptive_quantum = configured_quantum * 2;
+			if (adaptive_quantum > MAX_ADAPTIVE_QUANTUM_TICKS)
+				adaptive_quantum = MAX_ADAPTIVE_QUANTUM_TICKS;
+		}
+		if (adaptive_quantum != tasks[next_index].info.quantum_ticks)
+			adaptive_adjustments++;
+		tasks[next_index].info.quantum_ticks = adaptive_quantum;
+	} else {
+		tasks[next_index].info.quantum_ticks = configured_quantum;
+	}
+	tasks[next_index].dispatch_cpu_ticks = tasks[next_index].info.cpu_ticks;
+	tasks[next_index].dispatch_wait_ticks = tasks[next_index].info.waiting_ticks;
+	quantum_remaining = tasks[next_index].info.quantum_ticks;
 	if (next_index == old_index)
 		return saved_stack;
 	context_switches++;
@@ -188,6 +242,10 @@ u32 scheduler_timer_tick(u32 saved_stack)
 		if (tasks[i].info.state == TASK_READY)
 			tasks[i].info.waiting_ticks++;
 	}
+	if (current->info.state == TASK_BLOCKED) {
+		current->saved_stack = saved_stack;
+		current->info.state = TASK_READY;
+	}
 	return schedule_next(saved_stack, 0);
 }
 
@@ -199,10 +257,28 @@ u32 scheduler_reschedule(u32 saved_stack)
 void task_yield(void)
 {
 	u32 flags = irq_save();
-	if (tasks[current_index].info.state == TASK_RUNNING)
+	if (tasks[current_index].info.state == TASK_RUNNING) {
 		tasks[current_index].info.yields++;
+		tasks[current_index].yield_pending = 1;
+	}
 	irq_restore(flags);
 	__asm__ volatile ("int $0x30" : : : "memory");
+}
+
+void task_wait_for_timer(void)
+{
+	u32 flags = irq_save();
+	if (current_index != 0 || tasks[current_index].info.state != TASK_RUNNING) {
+		irq_restore(flags);
+		return;
+	}
+	tasks[current_index].info.state = TASK_BLOCKED;
+	if (flags & 0x200)
+		__asm__ volatile ("sti; hlt" : : : "memory");
+	else {
+		tasks[current_index].info.state = TASK_RUNNING;
+		irq_restore(flags);
+	}
 }
 
 void task_exit(void)
@@ -247,6 +323,9 @@ void scheduler_get_info(struct scheduler_info *info)
 	info->context_switches = context_switches;
 	info->quantum_ticks = configured_quantum;
 	info->current_task_id = tasks[current_index].info.id;
+	info->current_quantum_ticks = tasks[current_index].info.quantum_ticks;
+	info->adaptive_adjustments = adaptive_adjustments;
+	info->policy = active_policy;
 	irq_restore(flags);
 }
 
@@ -257,8 +336,28 @@ int scheduler_set_quantum(u32 ticks)
 		return 0;
 	flags = irq_save();
 	configured_quantum = ticks;
-	if (quantum_remaining > configured_quantum)
-		quantum_remaining = configured_quantum;
+	quantum_remaining = configured_quantum;
+	{
+		u32 i;
+		for (i = 0; i < tasks_used; i++)
+			tasks[i].info.quantum_ticks = configured_quantum;
+	}
+	irq_restore(flags);
+	return 1;
+}
+
+
+int scheduler_set_policy(enum scheduler_policy policy)
+{
+	u32 flags;
+	u32 i;
+	if (policy != SCHEDULER_ROUND_ROBIN && policy != SCHEDULER_ADAPTIVE)
+		return 0;
+	flags = irq_save();
+	active_policy = policy;
+	quantum_remaining = configured_quantum;
+	for (i = 0; i < tasks_used; i++)
+		tasks[i].info.quantum_ticks = configured_quantum;
 	irq_restore(flags);
 	return 1;
 }

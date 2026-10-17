@@ -17,6 +17,11 @@ enum task_state {
 	TASK_TERMINATED
 };
 
+enum scheduler_policy {
+	SCHEDULER_ROUND_ROBIN,
+	SCHEDULER_ADAPTIVE
+};
+
 struct task_info {
 	u32 id;
 	enum task_state state;
@@ -25,6 +30,9 @@ struct task_info {
 	u32 waiting_ticks;
 	u32 yields;
 	u32 selections;
+	u32 quantum_ticks;
+	u32 recent_cpu_ticks;
+	u32 recent_yield_percent;
 };
 
 struct scheduler_info {
@@ -32,6 +40,9 @@ struct scheduler_info {
 	u32 context_switches;
 	u32 quantum_ticks;
 	u32 current_task_id;
+	u32 current_quantum_ticks;
+	u32 adaptive_adjustments;
+	enum scheduler_policy policy;
 };
 
 typedef void (*task_entry_t)(void *argument);
@@ -54,11 +65,13 @@ u32 scheduler_reschedule(u32 saved_stack);
 int task_create(const char *name, task_entry_t entry, void *argument, u32 *id_out);
 int task_kill(u32 id);
 void task_yield(void);
+void task_wait_for_timer(void);
 void task_exit(void);
 u32 task_count(void);
 int task_get_info(u32 index, struct task_info *info);
 void scheduler_get_info(struct scheduler_info *info);
 int scheduler_set_quantum(u32 ticks);
+int scheduler_set_policy(enum scheduler_policy policy);
 void task_bootstrap(void);
 void exception_dispatch(u32 vector, u32 error);
 void memory_init(u32 multiboot_magic, u32 multiboot_info);

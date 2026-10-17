@@ -156,7 +156,7 @@ static const char *state_name(enum task_state state)
 
 static void command_help(void)
 {
-	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once], stop <id>, yield, schedinfo, schedmode, schedquantum [ticks]\n");
+	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once], stop <id>, yield, schedinfo, schedmode [rr|adaptive], schedquantum [ticks]\n");
 	console_write("spawn cpu runs a CPU-bound task; yield runs a yielding task; once runs a finite task.\n");
 }
 
@@ -180,23 +180,29 @@ static void command_tasks(void)
 {
 	u32 i;
 	struct task_info info;
-	console_write("ID  STATE       NAME             CPU_TICKS WAIT_TICKS YIELDS SELECTED\n");
+	console_write("ID STATE       NAME      CPU WAIT YIELDS SELECT Q CPU_AVG YIELD%\n");
 	for (i = 0; i < task_count(); i++) {
 		if (!task_get_info(i, &info))
 			continue;
 		console_write_dec(info.id);
-		console_write("   ");
+		console_write(" ");
 		console_write(state_name(info.state));
-		console_write("   ");
+		console_write(" ");
 		console_write(info.name);
-		console_write("   ");
+		console_write(" ");
 		console_write_dec(info.cpu_ticks);
-		console_write("        ");
+		console_write(" ");
 		console_write_dec(info.waiting_ticks);
-		console_write("         ");
+		console_write(" ");
 		console_write_dec(info.yields);
-		console_write("      ");
+		console_write(" ");
 		console_write_dec(info.selections);
+		console_write(" ");
+		console_write_dec(info.quantum_ticks);
+		console_write(" ");
+		console_write_dec(info.recent_cpu_ticks);
+		console_write(" ");
+		console_write_dec(info.recent_yield_percent);
 		console_write("\n");
 	}
 }
@@ -205,15 +211,39 @@ static void command_scheduler_info(void)
 {
 	struct scheduler_info info;
 	scheduler_get_info(&info);
-	console_write("Policy: Round Robin\nTime quantum: ");
+	console_write("Policy: ");
+	console_write(info.policy == SCHEDULER_ADAPTIVE ? "Adaptive\n" : "Round Robin\n");
+	console_write("Base quantum: ");
 	console_write_dec(info.quantum_ticks);
+	console_write(" ticks; current task quantum: ");
+	console_write_dec(info.current_quantum_ticks);
 	console_write(" ticks (10 ms per tick)\nScheduling decisions: ");
 	console_write_dec(info.decisions);
 	console_write("\nActual context switches: ");
 	console_write_dec(info.context_switches);
 	console_write("\nCurrent task ID: ");
 	console_write_dec(info.current_task_id);
+	console_write("\nAdaptive quantum adjustments: ");
+	console_write_dec(info.adaptive_adjustments);
 	console_write("\n");
+}
+
+static void command_scheduler_mode(char *argument)
+{
+	struct scheduler_info info;
+	if (argument) {
+		if (strings_equal(argument, "rr")) {
+			scheduler_set_policy(SCHEDULER_ROUND_ROBIN);
+		} else if (strings_equal(argument, "adaptive")) {
+			scheduler_set_policy(SCHEDULER_ADAPTIVE);
+		} else {
+			console_write("Usage: schedmode [rr|adaptive]\n");
+			return;
+		}
+	}
+	scheduler_get_info(&info);
+	console_write("Scheduler policy: ");
+	console_write(info.policy == SCHEDULER_ADAPTIVE ? "Adaptive\n" : "Round Robin\n");
 }
 
 static void command_scheduler_quantum(char *argument)
@@ -225,13 +255,13 @@ static void command_scheduler_quantum(char *argument)
 			console_write("Usage: schedquantum [1..100 ticks]\n");
 			return;
 		}
-		console_write("Round Robin quantum set to ");
+		console_write("Base scheduler quantum set to ");
 		console_write_dec(ticks);
 		console_write(" ticks.\n");
 	}
 	scheduler_get_info(&info);
 	if (!argument) {
-		console_write("Round Robin quantum: ");
+		console_write("Base scheduler quantum: ");
 		console_write_dec(info.quantum_ticks);
 		console_write(" ticks.\n");
 	}
@@ -329,8 +359,12 @@ static void run_command(char *command)
 		console_write("Console task yielded the CPU.\n");
 	} else if (strings_equal(verb, "schedinfo") && !next_word(&cursor)) {
 		command_scheduler_info();
-	} else if (strings_equal(verb, "schedmode") && !next_word(&cursor)) {
-		console_write("Current policy: Round Robin. Adaptive scheduling is not implemented yet.\n");
+	} else if (strings_equal(verb, "schedmode")) {
+		char *mode = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_scheduler_mode(mode);
+		else
+			console_write("Usage: schedmode [rr|adaptive]\n");
 	} else if (strings_equal(verb, "schedquantum")) {
 		char *ticks = next_word(&cursor);
 		if (!next_word(&cursor))
@@ -368,7 +402,7 @@ void shell_run(void)
 	console_write("Type 'help' to list commands.\nadaptiveos> ");
 	for (;;) {
 		if (!serial_read_nonblocking(&ch)) {
-			__asm__ volatile ("hlt");
+			task_wait_for_timer();
 			continue;
 		}
 		if (escape_state == 1) {
