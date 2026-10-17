@@ -1,8 +1,13 @@
 #include "kernel.h"
 
 #define INPUT_CAPACITY 128
+#define HISTORY_CAPACITY 8
 
 static char input[INPUT_CAPACITY];
+static char history[HISTORY_CAPACITY][INPUT_CAPACITY];
+static char history_draft[INPUT_CAPACITY];
+static u32 history_head;
+static u32 history_count;
 
 static void cpu_worker(void *argument)
 {
@@ -35,6 +40,73 @@ static int strings_equal(const char *left, const char *right)
 		right++;
 	}
 	return *left == '\0' && *right == '\0';
+}
+
+static void copy_text(char *destination, const char *source)
+{
+	u32 i = 0;
+	while (i + 1 < INPUT_CAPACITY && source[i]) {
+		destination[i] = source[i];
+		i++;
+	}
+	destination[i] = '\0';
+}
+
+static void remember_command(const char *command)
+{
+	u32 previous;
+	if (!*command)
+		return;
+	if (history_count) {
+		previous = (history_head + HISTORY_CAPACITY - 1) % HISTORY_CAPACITY;
+		if (strings_equal(history[previous], command))
+			return;
+	}
+	copy_text(history[history_head], command);
+	history_head = (history_head + 1) % HISTORY_CAPACITY;
+	if (history_count < HISTORY_CAPACITY)
+		history_count++;
+}
+
+static void show_history_entry(const char *entry, u32 *length)
+{
+	u32 i;
+	while (*length) {
+		console_write("\b \b");
+		(*length)--;
+	}
+	copy_text(input, entry);
+	for (i = 0; input[i]; i++)
+		console_putc(input[i]);
+	*length = i;
+}
+
+static void navigate_history(int direction, u32 *length, u32 *position,
+			     int *overflowed)
+{
+	u32 index;
+	if (direction < 0) {
+		if (*position >= history_count)
+			return;
+		if (*position == 0) {
+			input[*length] = '\0';
+			copy_text(history_draft, input);
+		}
+		(*position)++;
+		index = (history_head + HISTORY_CAPACITY - *position) % HISTORY_CAPACITY;
+		show_history_entry(history[index], length);
+	} else {
+		if (*position == 0)
+			return;
+		(*position)--;
+		if (*position == 0) {
+			show_history_entry(history_draft, length);
+		} else {
+			index = (history_head + HISTORY_CAPACITY - *position) % HISTORY_CAPACITY;
+			show_history_entry(history[index], length);
+		}
+	}
+	*overflowed = 0;
 }
 
 static char *next_word(char **cursor)
@@ -279,6 +351,7 @@ static void submit_line(u32 length, int overflowed)
 		console_write("Input too long (maximum 127 characters).\n");
 	} else {
 		input[length] = '\0';
+		remember_command(input);
 		run_command(input);
 	}
 	console_write("adaptiveos> ");
@@ -289,11 +362,29 @@ void shell_run(void)
 	u32 length = 0;
 	int overflowed = 0;
 	int previous_was_cr = 0;
+	int escape_state = 0;
+	u32 history_position = 0;
 	char ch;
 	console_write("Type 'help' to list commands.\nadaptiveos> ");
 	for (;;) {
 		if (!serial_read_nonblocking(&ch)) {
 			__asm__ volatile ("hlt");
+			continue;
+		}
+		if (escape_state == 1) {
+			escape_state = ch == '[' ? 2 : 0;
+			continue;
+		}
+		if (escape_state == 2) {
+			escape_state = 0;
+			if (ch == 'A')
+				navigate_history(-1, &length, &history_position, &overflowed);
+			else if (ch == 'B')
+				navigate_history(1, &length, &history_position, &overflowed);
+			continue;
+		}
+		if ((u8)ch == 0x1B) {
+			escape_state = 1;
 			continue;
 		}
 		if (ch == '\n' && previous_was_cr) {
@@ -305,6 +396,7 @@ void shell_run(void)
 			submit_line(length, overflowed);
 			length = 0;
 			overflowed = 0;
+			history_position = 0;
 		} else if (ch == '\b' || (u8)ch == 0x7F) {
 			if (length > 0 && !overflowed) {
 				length--;
