@@ -47,7 +47,7 @@ Implemented: Multiboot entry, private GDT, IDT exception gates, serial and VGA s
 Implemented commands: `help`, `clear`, `about`, `ticks`, and `meminfo`. `meminfo` reports the actual allocator arena size, allocated bytes, and remaining bytes derived from the Multiboot usable-memory entry. `tasks`, `schedinfo`, and `schedmode` respond that their subsystems are unavailable. Unknown commands receive an explicit error. Input supports Enter, backspace, and a bounded 127-character line over the COM1 serial terminal.
 
 
-### Phase 3 — Kernel tasks and preemptive Round Robin (ready for user verification)
+### Phase 3 — Kernel tasks and preemptive Round Robin (complete)
 
 The kernel now schedules ring-0 kernel tasks that share one address space. The PIT runs at 100 Hz; after five timer ticks (50 ms), the timer ISR saves general and segment registers, calls the scheduler with the interrupted stack pointer, and restores the selected task's saved stack through `iret`. Each task starts with a prepared interrupt-compatible stack frame. The shell remains task 0 and provides a permanent runnable fallback.
 
@@ -55,13 +55,19 @@ Round Robin selects the next runnable task in ID order. Its quantum defaults to 
 
 This is kernel-level multitasking only: there is no user mode, process address-space isolation, blocking I/O, or task wakeup queue yet. CPU and runnable waiting time use 10 ms timer-tick resolution, so short bursts below one tick are not fully represented. Worker stacks are 4 KiB, and the current bump allocator cannot reclaim them; the task table allows 16 lifetime task IDs including the shell.
 
+### Phase 3.5 — Serial command history (ready for user verification)
+
+The serial shell recognizes the usual ANSI up/down escape sequences. Up recalls up to eight recent nonempty commands; down moves toward newer entries and restores the partially typed draft when leaving history navigation. Recalled lines can be edited at the end with backspace and executed normally. Left/right cursor editing and persistent history across reboots are not implemented.
+
 ### Testing
 
 Phase 1 was built in WSL using GCC 13.3 and GNU ld 2.42. A direct QEMU Multiboot boot with 128 MiB RAM printed the startup banner and reported an available bump-allocator range of 133,005,312 bytes. The user also confirmed a boot with timer ticks advancing through 400.
 
 Phase 2 was built in WSL and booted in QEMU with 128 MiB RAM. A serial-input smoke test exercised `help`, `about`, `ticks`, `meminfo`, the unavailable subsystem responses, and an unknown command. `ticks` reported the running timer at 100 Hz. QEMU input should be sent after the prompt appears; characters sent before UART initialization may be lost.
 
-Phase 3 was built and exercised in WSL/QEMU with 128 MiB RAM. The smoke sequence launched CPU-bound and yielding tasks, listed them, queried scheduler counters, stopped a task, then launched a finite task and confirmed it reached `TERMINATED`. At the default five-tick quantum, one snapshot reported 44 scheduling decisions and 40 actual context switches. A second run set the quantum to one tick, rejected an invalid value of 101, and reported 140 decisions and 127 actual switches while the workloads were active. These are functional smoke-test observations, not comparative performance results. The user should repeat the Phase 3 test before the adaptive scheduler phase begins.
+Phase 3 was built and exercised in WSL/QEMU with 128 MiB RAM. The smoke sequence launched CPU-bound and yielding tasks, listed them, queried scheduler counters, stopped a task, then launched a finite task and confirmed it reached `TERMINATED`. At the default five-tick quantum, one snapshot reported 44 scheduling decisions and 40 actual context switches. A second run set the quantum to one tick, rejected an invalid value of 101, and reported 140 decisions and 127 actual switches while the workloads were active. These are functional smoke-test observations, not comparative performance results. The user confirmed Phase 3 in WSL.
+
+Phase 3.5 was built and booted in QEMU. A serial-input sequence verified up recall, down navigation, restoring a partially typed command, and executing recalled history. History is currently in-memory only and holds at most eight commands.
 
 The ISO build is not yet verified: this WSL installation does not currently have `grub-file`, `grub-mkrescue`, or `xorriso`. Install the listed packages and run `make` / `make run` to verify the GRUB ISO path. The direct QEMU kernel target used for the phase checks is `make run-kernel`.
 
@@ -78,5 +84,6 @@ The ISO build is not yet verified: this WSL installation does not currently have
 1. Bootable kernel and startup output (complete).
 2. Functional kernel command line over serial (complete).
 3. Task lifecycle and timer-driven context switching with round-robin scheduling (complete; awaiting user verification).
-4. Adaptive scheduling and measured statistics (next, after Phase 3 verification).
+3.5. Bounded serial command history (current checkpoint; awaiting user verification).
+4. Adaptive scheduling and measured statistics (next, after Phase 3.5 verification).
 5. One additional feature selected to fit the verified kernel architecture.
