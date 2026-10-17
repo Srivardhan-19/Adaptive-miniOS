@@ -16,6 +16,7 @@ struct idt_pointer {
 static struct idt_entry idt[256];
 extern void unexpected_isr(void);
 extern void irq0_isr(void);
+extern void reschedule_isr(void);
 #define DECLARE_ISR(n) extern void isr##n(void)
 DECLARE_ISR(0); DECLARE_ISR(1); DECLARE_ISR(2); DECLARE_ISR(3);
 DECLARE_ISR(4); DECLARE_ISR(5); DECLARE_ISR(6); DECLARE_ISR(7);
@@ -71,6 +72,7 @@ void interrupts_init(void)
 	for (i = 0; i < 32; i++)
 		idt_set(i, exception_handlers[i]);
 	idt_set(32, irq0_isr);
+	idt_set(48, reschedule_isr);
 	pointer.limit = sizeof(idt) - 1;
 	pointer.base = (u32)idt;
 	__asm__ volatile ("lidt %0" : : "m"(pointer));
@@ -88,10 +90,11 @@ void timer_init(void)
 
 static volatile u32 ticks;
 
-void timer_interrupt(void)
+u32 timer_interrupt(u32 saved_stack)
 {
 	ticks++;
 	outb(0x20, 0x20);
+	return scheduler_timer_tick(saved_stack);
 }
 
 u32 timer_ticks(void)

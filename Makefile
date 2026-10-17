@@ -13,7 +13,7 @@ CFLAGS := -m32 -std=gnu11 -O2 -Wall -Wextra -Werror -ffreestanding \
 ASFLAGS := -m32 -ffreestanding -fno-pie -fno-pic
 LDFLAGS := -m elf_i386 -nostdlib -T linker.ld
 
-C_SOURCES := kernel/kernel.c kernel/console.c kernel/interrupts.c kernel/memory.c kernel/shell.c
+C_SOURCES := kernel/kernel.c kernel/console.c kernel/interrupts.c kernel/memory.c kernel/shell.c kernel/task.c
 ASM_SOURCES := boot/entry.S boot/interrupts.S
 OBJECTS := $(patsubst %.c,$(BUILD)/%.o,$(C_SOURCES)) \
 	$(patsubst %.S,$(BUILD)/%.o,$(ASM_SOURCES))

@@ -15,9 +15,10 @@ void kernel_main(u32 multiboot_magic, u32 multiboot_info)
 	}
 	interrupts_init();
 	memory_init(multiboot_magic, multiboot_info);
+	scheduler_init();
 	timer_init();
-	console_write("CPU tables, exception gates, memory map, and PIT initialized.\n");
-	console_write("Phase 2 kernel console ready. Timer runs at 100 Hz.\n");
+	console_write("CPU tables, exception gates, memory map, scheduler, and PIT initialized.\n");
+	console_write("Phase 3 round-robin scheduler ready. Timer runs at 100 Hz.\n");
 	__asm__ volatile ("sti");
 	shell_run();
 }

@@ -4,6 +4,7 @@
 
 .extern exception_dispatch
 .extern timer_interrupt
+.extern scheduler_reschedule
 
 .macro EXCEPTION_NOERR number
 .global isr\number
@@ -70,7 +71,34 @@ irq0_isr:
 	movw $0x10, %ax
 	movw %ax, %ds
 	movw %ax, %es
+	movl %esp, %eax
+	pushl %eax
 	call timer_interrupt
+	addl $4, %esp
+	movl %eax, %esp
+	popl %gs
+	popl %fs
+	popl %es
+	popl %ds
+	popal
+	iret
+
+.global reschedule_isr
+reschedule_isr:
+	pushal
+	cld
+	pushl %ds
+	pushl %es
+	pushl %fs
+	pushl %gs
+	movw $0x10, %ax
+	movw %ax, %ds
+	movw %ax, %es
+	movl %esp, %eax
+	pushl %eax
+	call scheduler_reschedule
+	addl $4, %esp
+	movl %eax, %esp
 	popl %gs
 	popl %fs
 	popl %es
