@@ -58,6 +58,7 @@ void task_exit(void);
 u32 task_count(void);
 int task_get_info(u32 index, struct task_info *info);
 void scheduler_get_info(struct scheduler_info *info);
+int scheduler_set_quantum(u32 ticks);
 void task_bootstrap(void);
 void exception_dispatch(u32 vector, u32 error);
 void memory_init(u32 multiboot_magic, u32 multiboot_info);
