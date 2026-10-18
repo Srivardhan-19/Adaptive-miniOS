@@ -25,6 +25,15 @@ static void yielding_worker(void *argument)
 	}
 }
 
+static void sleeping_worker(void *argument)
+{
+	u32 interval = (u32)argument;
+	if (interval == 0)
+		interval = 10;
+	for (;;)
+		task_sleep_ticks(interval);
+}
+
 static void finite_worker(void *argument)
 {
 	volatile u32 work = (u32)argument;
@@ -203,8 +212,8 @@ static void write_number_cell(u32 value, u32 width)
 
 static void command_help(void)
 {
-	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once], stop <id>, yield, schedinfo, schedmode [rr|adaptive], schedquantum [ticks], statsreset\n");
-	console_write("spawn cpu runs a CPU-bound task; yield runs a yielding task; once runs a finite task.\n");
+	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once|sleep], stop <id>, yield, schedinfo, schedmode [rr|adaptive], schedquantum [ticks], statsreset\n");
+	console_write("spawn cpu runs CPU-bound; yield yields often; once exits; sleep blocks for 10 ticks.\n");
 }
 
 static void command_meminfo(void)
@@ -226,10 +235,10 @@ static void command_meminfo(void)
 static void command_tasks(void)
 {
 	static const char *const headers[] = {
-		"ID", "STATE", "NAME", "CPU", "WAIT", "YIELDS", "SELECT", "Q", "CPU_AVG", "YIELD%"
+		"ID", "STATE", "SLEEP", "NAME", "CPU", "WAIT", "YIELDS", "SELECT", "Q", "CPU_AVG", "YIELD%"
 	};
 	struct task_info tasks[MAX_TASKS];
-	u32 widths[10] = { 2, 5, 4, 3, 4, 6, 6, 1, 7, 6 };
+	u32 widths[11] = { 2, 5, 5, 4, 3, 4, 6, 6, 1, 7, 6 };
 	u32 count = task_count();
 	u32 i;
 	if (count > MAX_TASKS)
@@ -239,36 +248,38 @@ static void command_tasks(void)
 			continue;
 		if (text_width(state_name(tasks[i].state)) > widths[1])
 			widths[1] = text_width(state_name(tasks[i].state));
-		if (text_width(tasks[i].name) > widths[2])
-			widths[2] = text_width(tasks[i].name);
+		if (text_width(tasks[i].name) > widths[3])
+			widths[3] = text_width(tasks[i].name);
 		if (decimal_width(tasks[i].id) > widths[0]) widths[0] = decimal_width(tasks[i].id);
-		if (decimal_width(tasks[i].cpu_ticks) > widths[3]) widths[3] = decimal_width(tasks[i].cpu_ticks);
-		if (decimal_width(tasks[i].waiting_ticks) > widths[4]) widths[4] = decimal_width(tasks[i].waiting_ticks);
-		if (decimal_width(tasks[i].yields) > widths[5]) widths[5] = decimal_width(tasks[i].yields);
-		if (decimal_width(tasks[i].selections) > widths[6]) widths[6] = decimal_width(tasks[i].selections);
-		if (decimal_width(tasks[i].quantum_ticks) > widths[7]) widths[7] = decimal_width(tasks[i].quantum_ticks);
-		if (decimal_width(tasks[i].recent_cpu_ticks) > widths[8]) widths[8] = decimal_width(tasks[i].recent_cpu_ticks);
-		if (decimal_width(tasks[i].recent_yield_percent) > widths[9]) widths[9] = decimal_width(tasks[i].recent_yield_percent);
+		if (decimal_width(tasks[i].sleep_ticks_remaining) > widths[2]) widths[2] = decimal_width(tasks[i].sleep_ticks_remaining);
+		if (decimal_width(tasks[i].cpu_ticks) > widths[4]) widths[4] = decimal_width(tasks[i].cpu_ticks);
+		if (decimal_width(tasks[i].waiting_ticks) > widths[5]) widths[5] = decimal_width(tasks[i].waiting_ticks);
+		if (decimal_width(tasks[i].yields) > widths[6]) widths[6] = decimal_width(tasks[i].yields);
+		if (decimal_width(tasks[i].selections) > widths[7]) widths[7] = decimal_width(tasks[i].selections);
+		if (decimal_width(tasks[i].quantum_ticks) > widths[8]) widths[8] = decimal_width(tasks[i].quantum_ticks);
+		if (decimal_width(tasks[i].recent_cpu_ticks) > widths[9]) widths[9] = decimal_width(tasks[i].recent_cpu_ticks);
+		if (decimal_width(tasks[i].recent_yield_percent) > widths[10]) widths[10] = decimal_width(tasks[i].recent_yield_percent);
 	}
-	for (i = 0; i < 10; i++) {
-		if (i == 1 || i == 2)
+	for (i = 0; i < 11; i++) {
+		if (i == 1 || i == 3)
 			write_text_cell(headers[i], widths[i]);
 		else
 			write_right_text_cell(headers[i], widths[i]);
-		console_putc(i == 9 ? '\n' : ' ');
+		console_putc(i == 10 ? '\n' : ' ');
 	}
 	for (i = 0; i < count; i++) {
 		const char *state = state_name(tasks[i].state);
 		write_number_cell(tasks[i].id, widths[0]); console_putc(' ');
 		write_text_cell(state, widths[1]); console_putc(' ');
-		write_text_cell(tasks[i].name, widths[2]); console_putc(' ');
-		write_number_cell(tasks[i].cpu_ticks, widths[3]); console_putc(' ');
-		write_number_cell(tasks[i].waiting_ticks, widths[4]); console_putc(' ');
-		write_number_cell(tasks[i].yields, widths[5]); console_putc(' ');
-		write_number_cell(tasks[i].selections, widths[6]); console_putc(' ');
-		write_number_cell(tasks[i].quantum_ticks, widths[7]); console_putc(' ');
-		write_number_cell(tasks[i].recent_cpu_ticks, widths[8]); console_putc(' ');
-		write_number_cell(tasks[i].recent_yield_percent, widths[9]);
+		write_number_cell(tasks[i].sleep_ticks_remaining, widths[2]); console_putc(' ');
+		write_text_cell(tasks[i].name, widths[3]); console_putc(' ');
+		write_number_cell(tasks[i].cpu_ticks, widths[4]); console_putc(' ');
+		write_number_cell(tasks[i].waiting_ticks, widths[5]); console_putc(' ');
+		write_number_cell(tasks[i].yields, widths[6]); console_putc(' ');
+		write_number_cell(tasks[i].selections, widths[7]); console_putc(' ');
+		write_number_cell(tasks[i].quantum_ticks, widths[8]); console_putc(' ');
+		write_number_cell(tasks[i].recent_cpu_ticks, widths[9]); console_putc(' ');
+		write_number_cell(tasks[i].recent_yield_percent, widths[10]);
 		console_putc('\n');
 	}
 }
@@ -338,6 +349,7 @@ static void command_spawn(char *kind)
 	u32 id;
 	task_entry_t entry;
 	const char *name;
+	void *argument = (void *)0;
 	if (!kind || strings_equal(kind, "cpu")) {
 		entry = cpu_worker;
 		name = "cpu";
@@ -347,11 +359,15 @@ static void command_spawn(char *kind)
 	} else if (strings_equal(kind, "once")) {
 		entry = finite_worker;
 		name = "once";
+	} else if (strings_equal(kind, "sleep")) {
+		entry = sleeping_worker;
+		argument = (void *)10;
+		name = "sleep";
 	} else {
-		console_write("Usage: spawn [cpu|yield|once]\n");
+		console_write("Usage: spawn [cpu|yield|once|sleep]\n");
 		return;
 	}
-	if (!task_create(name, entry, (void *)0, &id)) {
+	if (!task_create(name, entry, argument, &id)) {
 		console_write("Could not create task (task limit or memory exhausted).\n");
 		return;
 	}
@@ -413,7 +429,7 @@ static void run_command(char *command)
 		if (!next_word(&cursor))
 			command_spawn(kind);
 		else
-			console_write("Usage: spawn [cpu|yield|once]\n");
+			console_write("Usage: spawn [cpu|yield|once|sleep]\n");
 	} else if (strings_equal(verb, "stop")) {
 		char *id = next_word(&cursor);
 		if (!next_word(&cursor))
