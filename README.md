@@ -6,7 +6,7 @@ The implementation is original. No source files, boot code, build scripts, or ot
 
 ## Project status
 
-Phases 1–4 are implemented and verified. Phase 5's counters and safe reset command are implemented and are ready for WSL verification. The next planned phase after that is one additional OS feature. The full workload, fairness, and stability test matrix is still outstanding.
+Phases 1–5 are implemented and verified. Phase 6 adds timed task blocking and wakeup; the implementation is ready for WSL verification. The full workload, fairness, and stability test matrix is still outstanding.
 
 | Phase | Status | What is available |
 |---|---|---|
@@ -15,8 +15,8 @@ Phases 1–4 are implemented and verified. Phase 5's counters and safe reset com
 | 3. Multitasking | Complete | Kernel tasks, task lifecycle, timer-driven context switches, and baseline Round Robin scheduling. |
 | 3.5. Command history | Complete | Up/down arrow history navigation for up to eight commands. |
 | 4. Adaptive scheduling | Complete | Measured per-task quantum adjustment with Round Robin kept as a comparison mode. |
-| 5. Performance monitoring | Implemented; awaiting WSL verification | Timer, scheduler, and per-task counters plus atomic `statsreset`; reset preserves task states and scheduler configuration. |
-| 6. Additional OS feature | Remaining | Not started; choose one feature that fits the current kernel. |
+| 5. Performance monitoring | Complete | Timer, scheduler, and per-task counters plus atomic `statsreset`; reset preserves task states and scheduler configuration. |
+| 6. Timed task blocking/wakeup | Implemented; awaiting WSL verification | `task_sleep_ticks` blocks a task and the PIT wakes it when its countdown expires; `spawn sleep` demonstrates repeated sleep/wake cycles. |
 | 7. Full test matrix | Remaining | Baseline/adaptive smoke comparison is done; workload, fairness, and repeated-stability coverage is incomplete. |
 
 ## What runs today
@@ -26,6 +26,7 @@ Phases 1–4 are implemented and verified. Phase 5's counters and safe reset com
 - Output goes to VGA text memory and COM1 serial. The interactive command line uses serial input, which is convenient with QEMU's `-serial stdio`.
 - The Multiboot memory map seeds a bounded bump allocator. `meminfo` reports the arena and its current use.
 - Tasks execute as ring-0 kernel code in one shared address space. The timer interrupt saves the current register state and stack; the scheduler selects a saved task context to resume.
+- Tasks can block for a requested number of PIT ticks. The timer wakes them at the end of the countdown; `spawn sleep` exercises this path repeatedly.
 - Round Robin is the default policy. Adaptive mode changes per-task time quanta based on recent measured CPU bursts, voluntary yields, and runnable wait age.
 - The shell reports task and scheduler counters. The console sleeps between serial polls so idle waiting does not count as CPU time.
 
@@ -85,6 +86,7 @@ The ISO target uses `grub-file`, `grub-mkrescue`, and `xorriso`. The direct kern
 | `spawn cpu` | Create a CPU-bound kernel task. |
 | `spawn yield` | Create a task that frequently yields. |
 | `spawn once` | Create a finite task that exits when it finishes. |
+| `spawn sleep` | Create a task that blocks for ten PIT ticks, wakes, and repeats. |
 | `stop <id>` | Mark a non-console task as terminated. |
 | `yield` | Voluntarily yield the console task's CPU. |
 | `schedinfo` | Show policy, base/current quantum, decisions, actual context switches, and adaptive adjustments. |
@@ -96,6 +98,12 @@ The ISO target uses `grub-file`, `grub-mkrescue`, and `xorriso`. The direct kern
 | `statsreset` | Atomically reset timer, scheduler, and per-task counters without terminating tasks or changing the selected policy. |
 
 The serial command line supports Enter and backspace and remembers up to eight recent nonempty commands. The up/down arrow keys navigate history; down from the newest history entry restores the partially typed command.
+
+## Timed task blocking and wakeup
+
+`task_sleep_ticks(n)` marks the calling task `BLOCKED`, saves its interrupt context through the reschedule interrupt, and switches to another runnable task. On each PIT tick the kernel reduces the blocked task's sleep countdown. When the count reaches zero, the task becomes `READY` and can be selected again. The `tasks` table's `SLEEP` column shows remaining ticks for sleeping tasks; it is zero for tasks that are not sleeping. `spawn sleep` repeats a ten-tick sleep to make the transition observable while the shell remains available.
+
+This is timer-based task sleep, not blocking I/O or a general event wait queue. Sleep duration resolution is 10 ms, and a woken task still waits for the cyclic scheduler to select it.
 
 ## Scheduler design
 
@@ -135,25 +143,26 @@ The kernel was built and run with 128 MiB in QEMU under WSL. The boot check disp
 
 A Phase 4 mixed-workload QEMU run observed the baseline assigning five ticks to the CPU-bound and yielding tasks. Under adaptive mode, the CPU-bound task received ten ticks with a smoothed CPU burst of nine ticks; the yielding task received two ticks with a smoothed yield rate of 99%. The user verified the phase and subsequently checked the task-table alignment with active and terminated tasks. The baseline and adaptive snapshots were taken at different times, so they demonstrate the policy reacting to workload measurements but do not establish a speedup or fairness guarantee under the full workload matrix.
 
-The Phase 5 reset path was rebuilt from clean sources and exercised in WSL/QEMU while adaptive mode had CPU-bound and yielding tasks running. Before reset, the tasks had accumulated CPU, wait, yield, and selection counters. Immediately after `statsreset`, `ticks` returned 0, the task counters and scheduler counters were 0, both worker tasks remained present, and `schedinfo` still reported Adaptive with a five-tick base quantum. This verifies reset behavior in the local QEMU run; the user should repeat it in their WSL environment before Phase 5 is marked verified.
+The Phase 5 reset path was rebuilt from clean sources and exercised in WSL/QEMU while adaptive mode had CPU-bound and yielding tasks running. Before reset, the tasks had accumulated CPU, wait, yield, and selection counters. Immediately after `statsreset`, `ticks` returned 0, the task counters and scheduler counters were 0, both worker tasks remained present, and `schedinfo` still reported Adaptive with a five-tick base quantum. The user verified the command in WSL.
+
+Phase 6 was clean-built and run in WSL/QEMU. Repeated `tasks` snapshots showed the sleeper `BLOCKED` with a decreasing remaining count (for example 6, then 10 after its next sleep, then 5); its selection count advanced across wake cycles. The shell remained responsive throughout. A mixed run with a CPU-bound task also showed normal CPU scheduling alongside the sleeper. The user should verify this phase in WSL before further work.
 
 ## Limitations
 
 - This is a single-CPU kernel with no user mode, process isolation, or separate address spaces.
 - Serial input is polled at 100 Hz; there is no keyboard driver or UART receive interrupt path.
 - The memory allocator is a bump allocator with no free operation. Task stacks remain reserved after termination, and task slots are not reused; the task table supports 16 lifetime task IDs including the console.
-- There are no general blocking I/O primitives, task wait queues, mutexes, semaphores, or SMP support. The console's timer sleep only avoids busy-waiting between serial polls.
+- Timed sleep is implemented, but there are no general event wait queues, blocking I/O primitives, mutexes, semaphores, or SMP support. The console's timer wait only avoids busy-waiting between serial polls.
 - Scheduler measurements use timer ticks and do not resolve activity shorter than a tick.
 - The complete automated or repeatable workload/fairness/stability matrix has not yet been run.
 - The direct QEMU kernel target is verified; the GRUB ISO target still needs a successful build and boot check.
 
 ## Remaining work
 
-1. Verify Phase 5's `statsreset` behavior in the user's WSL/QEMU setup with tasks running.
-2. Select and implement one additional OS feature. Candidates include task priorities and aging, synchronization primitives, or improving memory allocation. No feature has been selected yet.
-3. Expand repeatable tests to cover one and multiple CPU-bound tasks, frequent yielding, mixed workloads, task state changes, fairness/starvation, counter correctness, and repeated command use.
-4. Compare baseline and adaptive policies with the same workload and duration, record the raw counters, and avoid performance claims unless the measurements support them.
-5. Verify the GRUB ISO build and boot path when the needed tools are available.
+1. Verify Phase 6 timed blocking and wakeup in the user's WSL/QEMU setup.
+2. Expand repeatable tests to cover one and multiple CPU-bound tasks, frequent yielding, sleeping/waking workloads, mixed workloads, fairness/starvation, counter correctness, and repeated command use.
+3. Compare baseline and adaptive policies with the same workload and duration, record the raw counters, and avoid performance claims unless the measurements support them.
+4. Verify the GRUB ISO build and boot path when the needed tools are available.
 
 ## License and dependencies
 
