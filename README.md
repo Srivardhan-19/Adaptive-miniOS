@@ -1,104 +1,160 @@
 # AdaptiveOS
 
-AdaptiveOS is an original educational operating system project for 32-bit x86. It is being built in testable milestones, beginning with a bootable kernel and then adding an interactive kernel console, real multitasking, adaptive scheduling, and scheduler monitoring.
+AdaptiveOS is a small educational operating system for 32-bit x86. The project is being built and checked in milestones, with the current focus on real kernel multitasking, an adaptive CPU scheduler, and useful performance measurements.
 
-This repository is being implemented independently. No source code, boot code, build scripts, or other implementation files are copied from the miniOS reference. General boot protocol details follow the published [GNU Multiboot Specification](https://www.gnu.org/software/grub/manual/multiboot/multiboot.html).
+The implementation is original. No source files, boot code, build scripts, or other implementation from the miniOS reference project are reused. The boot protocol is based on the published [GNU Multiboot specification](https://www.gnu.org/software/grub/manual/multiboot/multiboot.html).
 
-## Architecture choice
+## Project status
 
-Phase 1 uses i386 protected mode, the Multiboot 1 handoff, and GRUB 2. GRUB handles BIOS boot and entering the kernel, leaving the project to focus on kernel initialization. This keeps the first build small and debuggable. The trade-off is a dependency on GRUB image tools and a 32-bit address space. QEMU's software emulation can run the kernel without hardware virtualization.
+Phases 1–4 are implemented and verified. Phase 5's counters and safe reset command are implemented and are ready for WSL verification. The next planned phase after that is one additional OS feature. The full workload, fairness, and stability test matrix is still outstanding.
 
-The kernel defines its own GDT and IDT after entry, uses VGA text memory and a COM1 serial console, configures the 8259 PIC and PIT, and reads the Multiboot memory map to seed a small aligned bump allocator. The allocator has no free operation yet. The command line accepts input through the emulated serial terminal, which works with QEMU's `-serial stdio` even when graphical display is disabled.
+| Phase | Status | What is available |
+|---|---|---|
+| 1. Bootable kernel | Complete | Multiboot i386 kernel booted in QEMU; serial/VGA output, CPU tables, exceptions, PIT timer, memory map, and bump allocator foundation. |
+| 2. Kernel console | Complete | Interactive serial shell with command parsing and useful responses. |
+| 3. Multitasking | Complete | Kernel tasks, task lifecycle, timer-driven context switches, and baseline Round Robin scheduling. |
+| 3.5. Command history | Complete | Up/down arrow history navigation for up to eight commands. |
+| 4. Adaptive scheduling | Complete | Measured per-task quantum adjustment with Round Robin kept as a comparison mode. |
+| 5. Performance monitoring | Implemented; awaiting WSL verification | Timer, scheduler, and per-task counters plus atomic `statsreset`; reset preserves task states and scheduler configuration. |
+| 6. Additional OS feature | Remaining | Not started; choose one feature that fits the current kernel. |
+| 7. Full test matrix | Remaining | Baseline/adaptive smoke comparison is done; workload, fairness, and repeated-stability coverage is incomplete. |
 
-## Build in Ubuntu under WSL
+## What runs today
 
-Install the required packages:
+- The kernel boots in 32-bit protected mode through Multiboot 1.
+- The kernel initializes its own GDT and IDT, configures the 8259 PIC and 8253/8254 PIT, and receives a 100 Hz timer interrupt.
+- Output goes to VGA text memory and COM1 serial. The interactive command line uses serial input, which is convenient with QEMU's `-serial stdio`.
+- The Multiboot memory map seeds a bounded bump allocator. `meminfo` reports the arena and its current use.
+- Tasks execute as ring-0 kernel code in one shared address space. The timer interrupt saves the current register state and stack; the scheduler selects a saved task context to resume.
+- Round Robin is the default policy. Adaptive mode changes per-task time quanta based on recent measured CPU bursts, voluntary yields, and runnable wait age.
+- The shell reports task and scheduler counters. The console sleeps between serial polls so idle waiting does not count as CPU time.
+
+## Architecture and trade-offs
+
+AdaptiveOS uses i386 protected mode, the Multiboot 1 handoff, and GRUB 2. GRUB handles the BIOS boot path and transfers control to the kernel. This keeps the boot code small and makes the kernel easy to run under QEMU. The trade-offs are a 32-bit address space and a dependency on GRUB tools when building a bootable ISO. QEMU software emulation does not require hardware virtualization.
+
+The code is organized by responsibility:
+
+```text
+boot/       Multiboot entry and interrupt assembly stubs
+grub/       GRUB configuration for the bootable ISO
+kernel/     Initialization, console, interrupts, memory, tasks, scheduler
+Makefile    Kernel, ISO, and QEMU targets
+linker.ld   Kernel memory layout
+README.md   Build guide, design, commands, results, and roadmap
+```
+
+## Build and run in Ubuntu under WSL
+
+Install the compiler, GRUB ISO tools, and QEMU:
 
 ```sh
 sudo apt update
 sudo apt install build-essential grub-pc-bin xorriso qemu-system-x86
 ```
 
-Build and validate the Multiboot image:
+Build the kernel and run it directly in QEMU:
 
 ```sh
 make clean
-make
+make kernel
+make run-kernel
 ```
 
-For an early boot check without creating an ISO, `make kernel` builds the Multiboot ELF and `make run-kernel` starts it with QEMU's Multiboot loader. The ISO target additionally needs `grub-file`, `grub-mkrescue`, and `xorriso` from the packages above.
+`make run-kernel` uses QEMU's Multiboot loader and connects the serial console to the terminal. This is the path used for the milestone checks.
 
-Boot it in QEMU with serial output in the terminal:
+To build and boot a GRUB ISO instead:
 
 ```sh
+make
 make run
 ```
 
-The kernel prints startup information and opens an interactive `adaptiveos>` prompt in the terminal. Type a command and press Enter. Press `Ctrl+A`, then `X` to quit QEMU.
+The ISO target uses `grub-file`, `grub-mkrescue`, and `xorriso`. The direct kernel/QEMU path has been verified. The ISO path still needs verification in an environment where all GRUB and xorriso tools are installed. In QEMU, type at the `adaptiveos>` prompt; use `Ctrl+A`, then `X` to exit.
 
-## Phase status
+## Shell commands
 
-### Phase 1 — Bootable kernel (complete)
+| Command | Behavior |
+|---|---|
+| `help` | List commands and workload types. |
+| `clear` | Clear the console display. |
+| `about` | Print the OS name, version, and architecture. |
+| `ticks` | Show the PIT tick count and timer rate. |
+| `meminfo` | Show allocator arena, allocated, and remaining bytes. |
+| `tasks` | Show task IDs, states, names, CPU/wait ticks, yields, selections, assigned quantum, and smoothed workload signals. |
+| `spawn cpu` | Create a CPU-bound kernel task. |
+| `spawn yield` | Create a task that frequently yields. |
+| `spawn once` | Create a finite task that exits when it finishes. |
+| `stop <id>` | Mark a non-console task as terminated. |
+| `yield` | Voluntarily yield the console task's CPU. |
+| `schedinfo` | Show policy, base/current quantum, decisions, actual context switches, and adaptive adjustments. |
+| `schedmode` | Show the current scheduler policy. |
+| `schedmode rr` | Select baseline Round Robin. |
+| `schedmode adaptive` | Select adaptive scheduling. |
+| `schedquantum` | Show the base quantum in ticks. |
+| `schedquantum <1..100>` | Set the base quantum in PIT ticks. |
+| `statsreset` | Atomically reset timer, scheduler, and per-task counters without terminating tasks or changing the selected policy. |
 
-Implemented: Multiboot entry, private GDT, IDT exception gates, serial and VGA startup output, PIC/PIT initialization, a periodic timer interrupt, Multiboot memory-map inspection, and a bounded bump allocator foundation.
+The serial command line supports Enter and backspace and remembers up to eight recent nonempty commands. The up/down arrow keys navigate history; down from the newest history entry restores the partially typed command.
 
-### Phase 2 — Functional kernel console (complete)
+## Scheduler design
 
-Implemented commands: `help`, `clear`, `about`, `ticks`, and `meminfo`. `meminfo` reports the actual allocator arena size, allocated bytes, and remaining bytes derived from the Multiboot usable-memory entry. `tasks`, `schedinfo`, and `schedmode` respond that their subsystems are unavailable. Unknown commands receive an explicit error. Input supports Enter, backspace, and a bounded 127-character line over the COM1 serial terminal.
+### Round Robin
 
+Round Robin is the default and reference policy. Runnable tasks are selected cyclically by task ID. The default base quantum is five PIT ticks (50 ms), adjustable from 1 to 100 ticks. Voluntary yield can trigger a scheduling decision before the quantum expires.
 
-### Phase 3 — Kernel tasks and preemptive Round Robin (complete)
+### Adaptive policy
 
-The kernel now schedules ring-0 kernel tasks that share one address space. The PIT runs at 100 Hz; after five timer ticks (50 ms), the timer ISR saves general and segment registers, calls the scheduler with the interrupted stack pointer, and restores the selected task's saved stack through `iret`. Each task starts with a prepared interrupt-compatible stack frame. The shell remains task 0 and provides a permanent runnable fallback.
+Adaptive mode keeps the same cyclic task selection order and changes the selected task's quantum. It uses bounded integer arithmetic and updates smoothed measurements after completed dispatches:
 
-Round Robin selects the next runnable task in ID order. Its quantum defaults to five ticks (50 ms) and `schedquantum [ticks]` safely reads or sets it from 1 to 100 ticks. `spawn [cpu|yield|once]` creates CPU-bound, frequently yielding, or finite test workloads. `yield` voluntarily gives up the current task's CPU. `stop <id>` terminates another task. A returning task is marked terminated and is not selected again. `tasks` lists IDs, states, CPU ticks, runnable wait ticks, yields, and selections. `schedinfo` reports scheduler decisions separately from actual context switches; `schedmode` reports that Round Robin is the only available policy.
+```text
+new_average = (3 * previous_average + sample + 2) / 4
+```
 
-This is kernel-level multitasking only: there is no user mode, process address-space isolation, blocking I/O, or task wakeup queue yet. CPU and runnable waiting time use 10 ms timer-tick resolution, so short bursts below one tick are not fully represented. Worker stacks are 4 KiB, and the current bump allocator cannot reclaim them; the task table allows 16 lifetime task IDs including the shell.
+The CPU sample is timer-accounted CPU ticks used during the dispatch. The yield sample is 100 when the dispatch ends with a voluntary yield and 0 otherwise.
 
-### Phase 3.5 — Serial command history (complete)
+The policy applies these rules:
 
-The serial shell recognizes the usual ANSI up/down escape sequences. Up recalls up to eight recent nonempty commands; down moves toward newer entries and restores the partially typed draft when leaving history navigation. Recalled lines can be edited at the end with backspace and executed normally. Left/right cursor editing and persistent history across reboots are not implemented.
+1. If the smoothed yield percentage is at least 60%, give the task half the base quantum, with a minimum of one tick.
+2. If the smoothed CPU burst is at least 75% of the base quantum and the yield percentage is at most 25%, give it up to twice the base quantum, capped at 100 ticks.
+3. If the task's runnable wait age reaches four base quanta, use the base quantum.
 
-### Phase 4 — Adaptive scheduling and measured statistics (complete; user verified)
+The wait-age rule limits longer CPU-bound quanta for tasks that have already waited. Since selection remains cyclic Round Robin, a ready task is eventually selected; the adaptive policy changes dispatch length rather than priority or selection order.
 
-Round Robin remains the default and comparison policy. `schedmode rr` and `schedmode adaptive` switch policies; `schedmode` reports the current one. `schedquantum [1..100]` controls the base quantum. The adaptive policy assigns a per-task quantum when selecting a runnable task:
+These are educational heuristics, not a claim of universally optimal scheduling. Samples use 10 ms PIT ticks, and EWMA smoothing means the policy reacts gradually. Sub-tick bursts are not measured precisely. There are no separate interactive queues or task priority classes.
 
-1. At the end of a dispatch, update the task's recent CPU burst and voluntary-yield percentage using an integer EWMA: `(3 * previous + sample + 2) / 4`. CPU burst is measured from timer-accounted CPU ticks. Yield samples are 100 for a dispatch that ended in a voluntary yield and 0 otherwise.
-2. For a recently yielding task (smoothed yield percentage at least 60%), choose half the base quantum, with a minimum of one tick.
-3. For a CPU-bound task (smoothed CPU burst at least 75% of the base quantum and yield percentage at most 25%), choose up to twice the base quantum, capped at 100 ticks.
-4. If the task's runnable wait age has reached four base quanta, use the base quantum. This prevents extended CPU-bound quanta from being applied to a task that has waited too long. Selection itself remains cyclic Round Robin, so every ready task is eventually selected; the adaptive policy changes dispatch length rather than selection order.
+## Performance measurements
 
-All calculations use bounded integer operations in the scheduling path. Measurements use 10 ms PIT ticks and EWMAs, so they react gradually and do not capture sub-tick bursts. The scheduler has no priority classes or separate interactive queues. `tasks` reports per-task CPU ticks, accumulated runnable wait ticks, yields, selections, current assigned quantum, smoothed CPU burst, and smoothed yield percentage. Its columns are padded from the current task snapshot so headers and values align as values grow. `schedinfo` distinguishes scheduling decisions from actual context switches and reports the current policy, base/current quantum, and adaptive quantum changes. The console task sleeps until a timer interrupt while waiting for serial input, so idle time is not counted as CPU time; UART input is still polled at 100 Hz.
+`ticks` reports total PIT ticks. `schedinfo` separates scheduling decisions from actual context switches: selecting the currently running task can be a decision without a context switch. It also reports the active policy, base quantum, current task quantum, and number of adaptive quantum changes.
 
-### Testing
+`tasks` reports per-task CPU ticks, runnable waiting ticks, yields, selections, current quantum, smoothed CPU burst, and smoothed yield percentage. CPU and wait values have 10 ms resolution. They are tick counters, not CPU-utilization percentages. The `YIELD%` column is the smoothed rate of voluntary-yield dispatches. `statsreset` disables interrupts while it resets total timer ticks, scheduler counters, per-task counters, and adaptive EWMA history. It leaves task states, task IDs, base quantum, and active scheduler policy unchanged; active tasks continue from the reset point.
 
-Phase 1 was built in WSL using GCC 13.3 and GNU ld 2.42. A direct QEMU Multiboot boot with 128 MiB RAM printed the startup banner and reported an available bump-allocator range of 133,005,312 bytes. The user also confirmed a boot with timer ticks advancing through 400.
+## Observed milestone results
 
-Phase 2 was built in WSL and booted in QEMU with 128 MiB RAM. A serial-input smoke test exercised `help`, `about`, `ticks`, `meminfo`, the unavailable subsystem responses, and an unknown command. `ticks` reported the running timer at 100 Hz. QEMU input should be sent after the prompt appears; characters sent before UART initialization may be lost.
+The kernel was built and run with 128 MiB in QEMU under WSL. The boot check displayed the startup banner and timer ticks. The console check exercised help, about, timer, memory, unavailable-subsystem, and invalid-command responses. Round Robin tests exercised CPU-bound and yielding workers, task termination, and separate scheduling-decision/context-switch counters. Command-history testing checked up/down navigation and restoration of a partially typed line.
 
-Phase 3 was built and exercised in WSL/QEMU with 128 MiB RAM. The smoke sequence launched CPU-bound and yielding tasks, listed them, queried scheduler counters, stopped a task, then launched a finite task and confirmed it reached `TERMINATED`. At the default five-tick quantum, one snapshot reported 44 scheduling decisions and 40 actual context switches. A second run set the quantum to one tick, rejected an invalid value of 101, and reported 140 decisions and 127 actual switches while the workloads were active. These are functional smoke-test observations, not comparative performance results. The user confirmed Phase 3 in WSL.
+A Phase 4 mixed-workload QEMU run observed the baseline assigning five ticks to the CPU-bound and yielding tasks. Under adaptive mode, the CPU-bound task received ten ticks with a smoothed CPU burst of nine ticks; the yielding task received two ticks with a smoothed yield rate of 99%. The user verified the phase and subsequently checked the task-table alignment with active and terminated tasks. The baseline and adaptive snapshots were taken at different times, so they demonstrate the policy reacting to workload measurements but do not establish a speedup or fairness guarantee under the full workload matrix.
 
-Phase 3.5 was built and booted in QEMU. A serial-input sequence verified up recall, down navigation, restoring a partially typed command, and executing recalled history. History is currently in-memory only and holds at most eight commands. The user confirmed this checkpoint in WSL.
+The Phase 5 reset path was rebuilt from clean sources and exercised in WSL/QEMU while adaptive mode had CPU-bound and yielding tasks running. Before reset, the tasks had accumulated CPU, wait, yield, and selection counters. Immediately after `statsreset`, `ticks` returned 0, the task counters and scheduler counters were 0, both worker tasks remained present, and `schedinfo` still reported Adaptive with a five-tick base quantum. This verifies reset behavior in the local QEMU run; the user should repeat it in their WSL environment before Phase 5 is marked verified.
 
-Phase 4 was rebuilt and booted through `make run-kernel` in WSL/QEMU with 128 MiB RAM. A short mixed-workload run showed the baseline assigning five ticks to both test tasks; the adaptive run assigned ten ticks to the CPU-bound task (smoothed CPU burst 9 ticks) and two ticks to the yielding task (smoothed yield rate 99%). The corresponding snapshots reported 276 baseline scheduling decisions versus 138 actual context switches, and 360 adaptive decisions versus 222 actual context switches. These snapshots were taken at different times and are evidence that measurements affect assigned quanta, not a controlled performance comparison or a claim of throughput improvement. The shell's CPU tick count remained low while waiting for input. The user verified Phase 4 in WSL. A follow-up QEMU run verified the task-table alignment with active and terminated tasks.
+## Limitations
 
-The ISO build is not yet verified: this WSL installation does not currently have `grub-file`, `grub-mkrescue`, or `xorriso`. Install the listed packages and run `make` / `make run` to verify the GRUB ISO path. The direct QEMU kernel target used for the phase checks is `make run-kernel`.
+- This is a single-CPU kernel with no user mode, process isolation, or separate address spaces.
+- Serial input is polled at 100 Hz; there is no keyboard driver or UART receive interrupt path.
+- The memory allocator is a bump allocator with no free operation. Task stacks remain reserved after termination, and task slots are not reused; the task table supports 16 lifetime task IDs including the console.
+- There are no general blocking I/O primitives, task wait queues, mutexes, semaphores, or SMP support. The console's timer sleep only avoids busy-waiting between serial polls.
+- Scheduler measurements use timer ticks and do not resolve activity shorter than a tick.
+- The complete automated or repeatable workload/fairness/stability matrix has not yet been run.
+- The direct QEMU kernel target is verified; the GRUB ISO target still needs a successful build and boot check.
 
-## Dependencies and licenses
+## Remaining work
 
-- AdaptiveOS source: MIT License (see `LICENSE`).
-- GCC, GNU Binutils, GNU Make, and GRUB: GNU GPL family licenses; installed from Ubuntu packages and not vendored here.
-- xorriso: GPL-2.0-or-later; installed from Ubuntu packages and not vendored here.
-- QEMU: GNU GPL; installed from Ubuntu packages and not vendored here.
-- The Multiboot specification is documentation, not copied implementation code.
+1. Verify Phase 5's `statsreset` behavior in the user's WSL/QEMU setup with tasks running.
+2. Select and implement one additional OS feature. Candidates include task priorities and aging, synchronization primitives, or improving memory allocation. No feature has been selected yet.
+3. Expand repeatable tests to cover one and multiple CPU-bound tasks, frequent yielding, mixed workloads, task state changes, fairness/starvation, counter correctness, and repeated command use.
+4. Compare baseline and adaptive policies with the same workload and duration, record the raw counters, and avoid performance claims unless the measurements support them.
+5. Verify the GRUB ISO build and boot path when the needed tools are available.
 
-## Planned milestones
+## License and dependencies
 
-1. Bootable kernel and startup output (complete).
-2. Functional kernel command line over serial (complete).
-3. Task lifecycle and timer-driven context switching with round-robin scheduling (complete; user verified).
-3.5. Bounded serial command history (complete; user verified).
-4. Adaptive scheduling and measured statistics (complete; user verified).
-5. Performance monitoring (core counters implemented and verified alongside Phase 4; a safe reset/snapshot command is not implemented).
-6. One additional OS feature (not started; select after the user approves the next phase).
-7. Full workload comparison and expanded stability/fairness test matrix (partially exercised; not complete).
+AdaptiveOS is distributed under the MIT License (see [`LICENSE`](LICENSE)). GCC, GNU Binutils, GNU Make, GRUB, xorriso, and QEMU are external tools installed from Ubuntu packages; their license terms remain those of their respective projects. No external implementation source is vendored in the repository.
