@@ -34,6 +34,7 @@ struct task_info {
 	u32 quantum_ticks;
 	u32 recent_cpu_ticks;
 	u32 recent_yield_percent;
+	u32 sleep_ticks_remaining;
 };
 
 struct scheduler_info {
@@ -67,6 +68,7 @@ u32 scheduler_reschedule(u32 saved_stack);
 int task_create(const char *name, task_entry_t entry, void *argument, u32 *id_out);
 int task_kill(u32 id);
 void task_yield(void);
+void task_sleep_ticks(u32 ticks);
 void task_wait_for_timer(void);
 void task_exit(void);
 u32 task_count(void);

@@ -13,6 +13,7 @@ struct task {
 	u32 dispatch_cpu_ticks;
 	u32 dispatch_wait_ticks;
 	u32 yield_pending;
+	u32 timer_waiting;
 };
 
 static struct task tasks[MAX_TASKS];
@@ -85,9 +86,11 @@ void scheduler_init(void)
 		tasks[i].info.quantum_ticks = DEFAULT_QUANTUM_TICKS;
 		tasks[i].info.recent_cpu_ticks = 0;
 		tasks[i].info.recent_yield_percent = 0;
+		tasks[i].info.sleep_ticks_remaining = 0;
 		tasks[i].dispatch_cpu_ticks = 0;
 		tasks[i].dispatch_wait_ticks = 0;
 		tasks[i].yield_pending = 0;
+		tasks[i].timer_waiting = 0;
 	}
 	tasks_used = 1;
 	current_index = 0;
@@ -129,12 +132,14 @@ int task_create(const char *name, task_entry_t entry, void *argument, u32 *id_ou
 	tasks[index].info.quantum_ticks = configured_quantum;
 	tasks[index].info.recent_cpu_ticks = 0;
 	tasks[index].info.recent_yield_percent = 0;
+	tasks[index].info.sleep_ticks_remaining = 0;
 	tasks[index].saved_stack = (u32)make_initial_stack(stack_memory);
 	tasks[index].entry = entry;
 	tasks[index].argument = argument;
 	tasks[index].dispatch_cpu_ticks = 0;
 	tasks[index].dispatch_wait_ticks = 0;
 	tasks[index].yield_pending = 0;
+	tasks[index].timer_waiting = 0;
 	if (id_out)
 		*id_out = index;
 	irq_restore(flags);
@@ -150,6 +155,8 @@ int task_kill(u32 id)
 		return 0;
 	}
 	tasks[id].info.state = TASK_TERMINATED;
+	tasks[id].info.sleep_ticks_remaining = 0;
+	tasks[id].timer_waiting = 0;
 	irq_restore(flags);
 	return 1;
 }
@@ -240,16 +247,27 @@ u32 scheduler_timer_tick(u32 saved_stack)
 	for (i = 0; i < tasks_used; i++) {
 		if (tasks[i].info.state == TASK_READY)
 			tasks[i].info.waiting_ticks++;
+		if (tasks[i].info.state == TASK_BLOCKED &&
+		    tasks[i].info.sleep_ticks_remaining > 0) {
+			tasks[i].info.sleep_ticks_remaining--;
+			if (tasks[i].info.sleep_ticks_remaining == 0)
+				tasks[i].info.state = TASK_READY;
+		}
 	}
 	if (current->info.state == TASK_BLOCKED) {
 		current->saved_stack = saved_stack;
-		current->info.state = TASK_READY;
+		if (current->timer_waiting) {
+			current->timer_waiting = 0;
+			current->info.state = TASK_READY;
+		}
 	}
 	return schedule_next(saved_stack, 0);
 }
 
 u32 scheduler_reschedule(u32 saved_stack)
 {
+	if (tasks[current_index].info.state != TASK_RUNNING)
+		tasks[current_index].saved_stack = saved_stack;
 	return schedule_next(saved_stack, 1);
 }
 
@@ -264,6 +282,24 @@ void task_yield(void)
 	__asm__ volatile ("int $0x30" : : : "memory");
 }
 
+void task_sleep_ticks(u32 ticks)
+{
+	u32 flags;
+	if (ticks == 0)
+		return;
+	flags = irq_save();
+	if (tasks[current_index].info.state != TASK_RUNNING) {
+		irq_restore(flags);
+		return;
+	}
+	tasks[current_index].info.sleep_ticks_remaining = ticks;
+	tasks[current_index].timer_waiting = 0;
+	tasks[current_index].info.state = TASK_BLOCKED;
+	/* Keep interrupts disabled until the software interrupt saves this context. */
+	__asm__ volatile ("int $0x30" : : : "memory");
+	irq_restore(flags);
+}
+
 void task_wait_for_timer(void)
 {
 	u32 flags = irq_save();
@@ -272,9 +308,11 @@ void task_wait_for_timer(void)
 		return;
 	}
 	tasks[current_index].info.state = TASK_BLOCKED;
-	if (flags & 0x200)
+	if (flags & 0x200) {
+		tasks[current_index].timer_waiting = 1;
 		__asm__ volatile ("sti; hlt" : : : "memory");
-	else {
+	} else {
+		tasks[current_index].timer_waiting = 0;
 		tasks[current_index].info.state = TASK_RUNNING;
 		irq_restore(flags);
 	}
@@ -284,6 +322,8 @@ void task_exit(void)
 {
 	u32 flags = irq_save();
 	tasks[current_index].info.state = TASK_TERMINATED;
+	tasks[current_index].info.sleep_ticks_remaining = 0;
+	tasks[current_index].timer_waiting = 0;
 	irq_restore(flags);
 	__asm__ volatile ("int $0x30" : : : "memory");
 	for (;;)
