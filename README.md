@@ -4,6 +4,22 @@ AdaptiveOS is a small educational operating system for 32-bit x86. The project i
 
 The implementation is original. No source files, boot code, build scripts, or other implementation from the miniOS reference project are reused. The boot protocol is based on the published [GNU Multiboot specification](https://www.gnu.org/software/grub/manual/multiboot/multiboot.html).
 
+## Project metadata
+
+| Item | Details |
+|---|---|
+| Project type | Educational, freestanding operating-system kernel |
+| Primary languages | C (GNU C11) and x86 assembly (GNU assembler syntax) |
+| Supporting formats | Makefile, linker script, GRUB configuration, and Bash test script |
+| Target architecture | 32-bit x86 (i386), protected mode, single CPU |
+| Boot interface | Multiboot 1; GRUB 2 for the ISO target |
+| Build tools | GCC, GNU Binutils (`ld`/assembler), GNU Make; GRUB tools and xorriso for ISO creation |
+| Run/test environment | Ubuntu or WSL with QEMU system emulation |
+| Repository license | MIT; see [`LICENSE`](LICENSE) |
+| Current milestone | Phase 7: scheduler testing and comparison in progress |
+
+The kernel itself is freestanding C and assembly. Bash is used only by the host-side QEMU comparison script; it is not part of the kernel.
+
 ## Project status
 
 Phases 1–6 are implemented and verified. Phase 7 now includes a repeatable QEMU comparison script and a manual workload checklist. The comparison script has been exercised in QEMU; the broader fairness and stability test matrix remains incomplete.
@@ -44,6 +60,19 @@ Makefile    Kernel, ISO, and QEMU targets
 linker.ld   Kernel memory layout
 README.md   Build guide, design, commands, results, and roadmap
 ```
+
+## Relationship to the miniOS reference
+
+[LiuMicheal/miniOS](https://github.com/LiuMicheal/miniOS) is an educational 32-bit x86 kernel project. Its README describes a C and x86-assembly codebase and a BIOS floppy boot flow that loads a boot sector, loader, and kernel. AdaptiveOS takes inspiration from the educational goal of making kernel mechanisms small enough to study; it does not reuse miniOS implementation code.
+
+| Area | miniOS reference | AdaptiveOS |
+|---|---|---|
+| Educational focus | Demonstrating basic OS kernel subsystems and development concepts. | A compact kernel project centered on comparing Round Robin with a measurement-driven adaptive quantum policy. |
+| Boot path | The reference README describes a floppy image and its own boot program/loader sequence. | Multiboot 1 handoff; GRUB is used for the ISO target, and QEMU can boot the ELF kernel directly for development. |
+| Scheduler contribution | Used as a general OS learning reference; this project makes no claim that the reference lacks scheduling features. | Keeps Round Robin as a baseline and adapts each task's time quantum from measured CPU bursts, voluntary yields, and runnable wait age. |
+| Observable behavior | The reference's documented modules and boot process provide OS-learning context. | Kernel shell commands expose task states, timing counters, scheduling decisions, context switches, and adaptive changes. |
+
+In a presentation, describe AdaptiveOS as an independent educational kernel that shares the same broad learning domain and 32-bit x86 target as miniOS, while concentrating its own contribution on an observable RR-versus-adaptive scheduling experiment. The comparison is about project focus and implementation choices, not a claim that AdaptiveOS is a replacement or a production-ready operating system.
 
 ## Build and run in Ubuntu under WSL
 
