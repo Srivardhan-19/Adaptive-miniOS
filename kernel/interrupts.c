@@ -102,6 +102,15 @@ u32 timer_ticks(void)
 	return ticks;
 }
 
+void performance_stats_reset(void)
+{
+	u32 flags;
+	__asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+	ticks = 0;
+	scheduler_reset_stats();
+	__asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
+}
+
 void exception_dispatch(u32 vector, u32 error)
 {
 	__asm__ volatile ("cli");

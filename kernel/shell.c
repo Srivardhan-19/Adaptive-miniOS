@@ -203,7 +203,7 @@ static void write_number_cell(u32 value, u32 width)
 
 static void command_help(void)
 {
-	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once], stop <id>, yield, schedinfo, schedmode [rr|adaptive], schedquantum [ticks]\n");
+	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once], stop <id>, yield, schedinfo, schedmode [rr|adaptive], schedquantum [ticks], statsreset\n");
 	console_write("spawn cpu runs a CPU-bound task; yield runs a yielding task; once runs a finite task.\n");
 }
 
@@ -425,6 +425,9 @@ static void run_command(char *command)
 		console_write("Console task yielded the CPU.\n");
 	} else if (strings_equal(verb, "schedinfo") && !next_word(&cursor)) {
 		command_scheduler_info();
+	} else if (strings_equal(verb, "statsreset") && !next_word(&cursor)) {
+		performance_stats_reset();
+		console_write("Timer, scheduler, and per-task counters reset; tasks and policy preserved.\n");
 	} else if (strings_equal(verb, "schedmode")) {
 		char *mode = next_word(&cursor);
 		if (!next_word(&cursor))

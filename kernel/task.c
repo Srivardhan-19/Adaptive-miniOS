@@ -328,6 +328,29 @@ void scheduler_get_info(struct scheduler_info *info)
 	irq_restore(flags);
 }
 
+void scheduler_reset_stats(void)
+{
+	u32 flags = irq_save();
+	u32 i;
+	scheduling_decisions = 0;
+	context_switches = 0;
+	adaptive_adjustments = 0;
+	quantum_remaining = configured_quantum;
+	for (i = 0; i < tasks_used; i++) {
+		tasks[i].info.cpu_ticks = 0;
+		tasks[i].info.waiting_ticks = 0;
+		tasks[i].info.yields = 0;
+		tasks[i].info.selections = 0;
+		tasks[i].info.recent_cpu_ticks = 0;
+		tasks[i].info.recent_yield_percent = 0;
+		tasks[i].info.quantum_ticks = configured_quantum;
+		tasks[i].dispatch_cpu_ticks = 0;
+		tasks[i].dispatch_wait_ticks = 0;
+		tasks[i].yield_pending = 0;
+	}
+	irq_restore(flags);
+}
+
 int scheduler_set_quantum(u32 ticks)
 {
 	u32 flags;
