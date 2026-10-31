@@ -16,7 +16,7 @@ The implementation is original. No source files, boot code, build scripts, or ot
 | Build tools | GCC, GNU Binutils (`ld`/assembler), GNU Make; GRUB tools and xorriso for ISO creation |
 | Run/test environment | Ubuntu or WSL with QEMU system emulation |
 | Repository license | MIT; see [`LICENSE`](LICENSE) |
-| Current milestone | Three-policy scheduling comparison; wider fairness and stability checks remain |
+| Current milestone | Three scheduler policies implemented and compared; extended fairness and stability testing remains |
 
 The kernel itself is freestanding C and assembly. Bash is used only by the host-side QEMU comparison script; it is not part of the kernel.
 
@@ -33,9 +33,9 @@ Phases 1–6 are implemented and verified. The kernel now includes Priority Roun
 | 4. Adaptive scheduling | Complete | Measured per-task quantum adjustment with Round Robin kept as a comparison mode. |
 | 5. Performance monitoring | Complete | Timer, scheduler, and per-task counters plus atomic `statsreset`; reset preserves task states and scheduler configuration. |
 | 6. Timed task blocking/wakeup | Complete | `task_sleep_ticks` blocks a task and the PIT wakes it when its countdown expires; `spawn sleep` demonstrates repeated sleep/wake cycles. |
-| 7. Scheduler testing and comparison | In progress | `tests/phase7_scheduler_compare.sh` compares RR and Adaptive; workload, fairness, and stability checks are partial. |
+| 7. RR/Adaptive testing | Complete | `tests/phase7_scheduler_compare.sh` compares both policies with matched mixed workloads; extended fairness and stability checks remain. |
 | 8. Priority Round Robin | Implemented; user verified | `schedmode priority` selects highest effective priority, cycles among ties, and ages waiting tasks; `taskprio` sets static priorities. |
-| 9. Three-policy comparison | In progress | `tests/phase8_scheduler_compare.sh` runs matched RR, Adaptive, and Priority RR windows in QEMU. |
+| 9. Three-policy comparison | Complete | `tests/phase8_scheduler_compare.sh` runs matched RR, Adaptive, and Priority RR windows in QEMU; the user ran it and reported counters. |
 
 ## What runs today
 
@@ -197,7 +197,7 @@ Phase 6 was clean-built and run in WSL/QEMU. Repeated `tasks` snapshots showed t
 
 The Phase 7 comparison script was run in QEMU with a two-second observation window per policy, three CPU-bound workers, one yielding worker, one timed sleeper, and a five-tick base quantum. The captured Round Robin snapshot reported 78 scheduling decisions, 78 context switches, and zero adaptive adjustments. The Adaptive snapshot reported 54 decisions, 54 context switches, and two quantum adjustments; captured CPU-worker quanta were five or ten ticks, and the yielding task's smoothed yield rate was 93%. These are observations from one short run; host timing and snapshot alignment can vary, so they do not demonstrate an overall performance improvement.
 
-The Priority Round Robin feature was clean-built and booted in QEMU. A smoke run confirmed the new policy command, priority-setting command, and `PRI`/`EFF` task columns; tasks configured at priorities 3, 2, and 1 showed different selection counts. The three-policy script was also smoke-tested with one-second windows: it emitted `tasks` and `schedinfo` snapshots for all policies and showed Priority RR applying the configured priorities and aging. These short observations verify command paths and counters, not a performance ranking.
+The Priority Round Robin feature was clean-built and booted in QEMU. A smoke run confirmed the new policy command, priority-setting command, and `PRI`/`EFF` task columns; tasks configured at priorities 3, 2, and 1 showed different selection counts. The three-policy script was smoke-tested with one-second windows and emitted `tasks` and `schedinfo` snapshots for all policies. In the user's comparison run, Round Robin reported 108 scheduling decisions and 108 context switches; Adaptive reported 78 and 78; Priority Round Robin reported 71 decisions and 24 context switches. These are run-specific measurements. The difference between decisions and switches shows why both counters should be reported; the counts alone do not establish which scheduler is best, and task CPU/wait/selection data should be considered with them.
 
 ## Limitations
 
@@ -211,9 +211,8 @@ The Priority Round Robin feature was clean-built and booted in QEMU. A smoke run
 
 ## Remaining work
 
-1. Run `tests/phase8_scheduler_compare.sh` in the user's WSL/QEMU setup with a longer observation window.
-2. Expand repeatable tests to cover single CPU-bound tasks, long-term fairness/starvation, counter correctness, and repeated command use.
-3. Verify the GRUB ISO build and boot path when the needed tools are available.
+1. Expand repeatable tests to cover single CPU-bound tasks, long-term fairness/starvation, counter correctness, and repeated command use.
+2. Verify the GRUB ISO build and boot path when the needed tools are available.
 
 ## License and dependencies
 
