@@ -4,6 +4,8 @@
 #define DEFAULT_QUANTUM_TICKS 5
 #define MAX_QUANTUM_TICKS 100
 #define MAX_ADAPTIVE_QUANTUM_TICKS 100
+#define MAX_TASK_PRIORITY 3
+#define PRIORITY_AGING_TICKS 50
 
 struct task {
 	struct task_info info;
@@ -87,6 +89,8 @@ void scheduler_init(void)
 		tasks[i].info.recent_cpu_ticks = 0;
 		tasks[i].info.recent_yield_percent = 0;
 		tasks[i].info.sleep_ticks_remaining = 0;
+		tasks[i].info.priority = 1;
+		tasks[i].info.effective_priority = 1;
 		tasks[i].dispatch_cpu_ticks = 0;
 		tasks[i].dispatch_wait_ticks = 0;
 		tasks[i].yield_pending = 0;
@@ -105,6 +109,8 @@ void scheduler_init(void)
 	copy_name(tasks[0].info.name, "console");
 	tasks[0].info.selections = 1;
 	tasks[0].info.quantum_ticks = configured_quantum;
+	tasks[0].info.priority = 1;
+	tasks[0].info.effective_priority = 1;
 }
 
 int task_create(const char *name, task_entry_t entry, void *argument, u32 *id_out)
@@ -133,6 +139,8 @@ int task_create(const char *name, task_entry_t entry, void *argument, u32 *id_ou
 	tasks[index].info.recent_cpu_ticks = 0;
 	tasks[index].info.recent_yield_percent = 0;
 	tasks[index].info.sleep_ticks_remaining = 0;
+	tasks[index].info.priority = 1;
+	tasks[index].info.effective_priority = 1;
 	tasks[index].saved_stack = (u32)make_initial_stack(stack_memory);
 	tasks[index].entry = entry;
 	tasks[index].argument = argument;
@@ -183,12 +191,28 @@ static u32 schedule_next(u32 saved_stack, int force)
 		current->info.state = TASK_READY;
 	}
 	scheduling_decisions++;
-	for (step = 1; step <= tasks_used; step++) {
+	{
+		u32 best_priority = 0;
+		for (step = 1; step <= tasks_used; step++) {
 		u32 candidate = (old_index + step) % tasks_used;
 		if (tasks[candidate].info.state == TASK_READY) {
-			next_index = candidate;
-			break;
+			u32 effective = tasks[candidate].info.priority;
+			if (active_policy == SCHEDULER_PRIORITY_RR) {
+				u32 waited = tasks[candidate].info.waiting_ticks -
+					tasks[candidate].dispatch_wait_ticks;
+				effective += waited / PRIORITY_AGING_TICKS;
+				if (effective > MAX_TASK_PRIORITY)
+					effective = MAX_TASK_PRIORITY;
+			}
+			tasks[candidate].info.effective_priority = effective;
+			if (next_index == MAX_TASKS || effective > best_priority) {
+				next_index = candidate;
+				best_priority = effective;
+				if (active_policy != SCHEDULER_PRIORITY_RR)
+					break;
+			}
 		}
+	}
 	}
 	if (next_index == MAX_TASKS) {
 		if (current->info.state == TASK_READY) {
@@ -413,13 +437,30 @@ int scheduler_set_policy(enum scheduler_policy policy)
 {
 	u32 flags;
 	u32 i;
-	if (policy != SCHEDULER_ROUND_ROBIN && policy != SCHEDULER_ADAPTIVE)
+	if (policy != SCHEDULER_ROUND_ROBIN && policy != SCHEDULER_ADAPTIVE &&
+	    policy != SCHEDULER_PRIORITY_RR)
 		return 0;
 	flags = irq_save();
 	active_policy = policy;
 	quantum_remaining = configured_quantum;
 	for (i = 0; i < tasks_used; i++)
 		tasks[i].info.quantum_ticks = configured_quantum;
+	irq_restore(flags);
+	return 1;
+}
+
+int task_set_priority(u32 id, u32 priority)
+{
+	u32 flags;
+	if (priority == 0 || priority > MAX_TASK_PRIORITY)
+		return 0;
+	flags = irq_save();
+	if (id == 0 || id >= tasks_used || tasks[id].info.state == TASK_TERMINATED) {
+		irq_restore(flags);
+		return 0;
+	}
+	tasks[id].info.priority = priority;
+	tasks[id].info.effective_priority = priority;
 	irq_restore(flags);
 	return 1;
 }

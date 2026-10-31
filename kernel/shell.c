@@ -212,7 +212,7 @@ static void write_number_cell(u32 value, u32 width)
 
 static void command_help(void)
 {
-	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once|sleep], stop <id>, yield, schedinfo, schedmode [rr|adaptive], schedquantum [ticks], statsreset\n");
+	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once|sleep], stop <id>, taskprio <id> <1..3>, yield, schedinfo, schedmode [rr|adaptive|priority], schedquantum [ticks], statsreset\n");
 	console_write("spawn cpu runs CPU-bound; yield yields often; once exits; sleep blocks for 10 ticks.\n");
 }
 
@@ -235,10 +235,10 @@ static void command_meminfo(void)
 static void command_tasks(void)
 {
 	static const char *const headers[] = {
-		"ID", "STATE", "SLEEP", "NAME", "CPU", "WAIT", "YIELDS", "SELECT", "Q", "CPU_AVG", "YIELD%"
+		"ID", "STATE", "SLEEP", "NAME", "CPU", "WAIT", "YIELDS", "SELECT", "Q", "PRI", "EFF", "CPU_AVG", "YIELD%"
 	};
 	struct task_info tasks[MAX_TASKS];
-	u32 widths[11] = { 2, 5, 5, 4, 3, 4, 6, 6, 1, 7, 6 };
+	u32 widths[13] = { 2, 5, 5, 4, 3, 4, 6, 6, 1, 3, 3, 7, 6 };
 	u32 count = task_count();
 	u32 i;
 	if (count > MAX_TASKS)
@@ -257,15 +257,17 @@ static void command_tasks(void)
 		if (decimal_width(tasks[i].yields) > widths[6]) widths[6] = decimal_width(tasks[i].yields);
 		if (decimal_width(tasks[i].selections) > widths[7]) widths[7] = decimal_width(tasks[i].selections);
 		if (decimal_width(tasks[i].quantum_ticks) > widths[8]) widths[8] = decimal_width(tasks[i].quantum_ticks);
-		if (decimal_width(tasks[i].recent_cpu_ticks) > widths[9]) widths[9] = decimal_width(tasks[i].recent_cpu_ticks);
-		if (decimal_width(tasks[i].recent_yield_percent) > widths[10]) widths[10] = decimal_width(tasks[i].recent_yield_percent);
+		if (decimal_width(tasks[i].priority) > widths[9]) widths[9] = decimal_width(tasks[i].priority);
+		if (decimal_width(tasks[i].effective_priority) > widths[10]) widths[10] = decimal_width(tasks[i].effective_priority);
+		if (decimal_width(tasks[i].recent_cpu_ticks) > widths[11]) widths[11] = decimal_width(tasks[i].recent_cpu_ticks);
+		if (decimal_width(tasks[i].recent_yield_percent) > widths[12]) widths[12] = decimal_width(tasks[i].recent_yield_percent);
 	}
-	for (i = 0; i < 11; i++) {
+	for (i = 0; i < 13; i++) {
 		if (i == 1 || i == 3)
 			write_text_cell(headers[i], widths[i]);
 		else
 			write_right_text_cell(headers[i], widths[i]);
-		console_putc(i == 10 ? '\n' : ' ');
+		console_putc(i == 12 ? '\n' : ' ');
 	}
 	for (i = 0; i < count; i++) {
 		const char *state = state_name(tasks[i].state);
@@ -278,8 +280,10 @@ static void command_tasks(void)
 		write_number_cell(tasks[i].yields, widths[6]); console_putc(' ');
 		write_number_cell(tasks[i].selections, widths[7]); console_putc(' ');
 		write_number_cell(tasks[i].quantum_ticks, widths[8]); console_putc(' ');
-		write_number_cell(tasks[i].recent_cpu_ticks, widths[9]); console_putc(' ');
-		write_number_cell(tasks[i].recent_yield_percent, widths[10]);
+		write_number_cell(tasks[i].priority, widths[9]); console_putc(' ');
+		write_number_cell(tasks[i].effective_priority, widths[10]); console_putc(' ');
+		write_number_cell(tasks[i].recent_cpu_ticks, widths[11]); console_putc(' ');
+		write_number_cell(tasks[i].recent_yield_percent, widths[12]);
 		console_putc('\n');
 	}
 }
@@ -289,7 +293,8 @@ static void command_scheduler_info(void)
 	struct scheduler_info info;
 	scheduler_get_info(&info);
 	console_write("Policy: ");
-	console_write(info.policy == SCHEDULER_ADAPTIVE ? "Adaptive\n" : "Round Robin\n");
+	console_write(info.policy == SCHEDULER_ADAPTIVE ? "Adaptive\n" :
+		info.policy == SCHEDULER_PRIORITY_RR ? "Priority Round Robin\n" : "Round Robin\n");
 	console_write("Base quantum: ");
 	console_write_dec(info.quantum_ticks);
 	console_write(" ticks; current task quantum: ");
@@ -313,14 +318,28 @@ static void command_scheduler_mode(char *argument)
 			scheduler_set_policy(SCHEDULER_ROUND_ROBIN);
 		} else if (strings_equal(argument, "adaptive")) {
 			scheduler_set_policy(SCHEDULER_ADAPTIVE);
+		} else if (strings_equal(argument, "priority")) {
+			scheduler_set_policy(SCHEDULER_PRIORITY_RR);
 		} else {
-			console_write("Usage: schedmode [rr|adaptive]\n");
+			console_write("Usage: schedmode [rr|adaptive|priority]\n");
 			return;
 		}
 	}
 	scheduler_get_info(&info);
 	console_write("Scheduler policy: ");
-	console_write(info.policy == SCHEDULER_ADAPTIVE ? "Adaptive\n" : "Round Robin\n");
+	console_write(info.policy == SCHEDULER_ADAPTIVE ? "Adaptive\n" :
+		info.policy == SCHEDULER_PRIORITY_RR ? "Priority Round Robin\n" : "Round Robin\n");
+}
+
+static void command_task_priority(char *id_text, char *priority_text)
+{
+	u32 id, priority;
+	if (!id_text || !priority_text || !parse_id(id_text, &id) ||
+	    !parse_id(priority_text, &priority) || !task_set_priority(id, priority)) {
+		console_write("Usage: taskprio <task-id> <1..3> (console priority is fixed)\n");
+		return;
+	}
+	console_write("Task priority updated.\n");
 }
 
 static void command_scheduler_quantum(char *argument)
@@ -436,6 +455,13 @@ static void run_command(char *command)
 			command_stop(id);
 		else
 			console_write("Usage: stop <task-id>\n");
+	} else if (strings_equal(verb, "taskprio")) {
+		char *id = next_word(&cursor);
+		char *priority = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_task_priority(id, priority);
+		else
+			console_write("Usage: taskprio <task-id> <1..3>\n");
 	} else if (strings_equal(verb, "yield") && !next_word(&cursor)) {
 		task_yield();
 		console_write("Console task yielded the CPU.\n");
@@ -449,7 +475,7 @@ static void run_command(char *command)
 		if (!next_word(&cursor))
 			command_scheduler_mode(mode);
 		else
-			console_write("Usage: schedmode [rr|adaptive]\n");
+			console_write("Usage: schedmode [rr|adaptive|priority]\n");
 	} else if (strings_equal(verb, "schedquantum")) {
 		char *ticks = next_word(&cursor);
 		if (!next_word(&cursor))

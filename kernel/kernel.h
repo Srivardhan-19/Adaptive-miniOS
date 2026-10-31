@@ -20,7 +20,8 @@ enum task_state {
 
 enum scheduler_policy {
 	SCHEDULER_ROUND_ROBIN,
-	SCHEDULER_ADAPTIVE
+	SCHEDULER_ADAPTIVE,
+	SCHEDULER_PRIORITY_RR
 };
 
 struct task_info {
@@ -35,6 +36,8 @@ struct task_info {
 	u32 recent_cpu_ticks;
 	u32 recent_yield_percent;
 	u32 sleep_ticks_remaining;
+	u32 priority;
+	u32 effective_priority;
 };
 
 struct scheduler_info {
@@ -77,6 +80,7 @@ void scheduler_get_info(struct scheduler_info *info);
 void scheduler_reset_stats(void);
 int scheduler_set_quantum(u32 ticks);
 int scheduler_set_policy(enum scheduler_policy policy);
+int task_set_priority(u32 id, u32 priority);
 void task_bootstrap(void);
 void exception_dispatch(u32 vector, u32 error);
 void memory_init(u32 multiboot_magic, u32 multiboot_info);
