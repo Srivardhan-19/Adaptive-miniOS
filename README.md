@@ -1,6 +1,6 @@
 # AdaptiveOS
 
-AdaptiveOS is a small educational operating system for 32-bit x86. The project is being built and checked in milestones, with the current focus on real kernel multitasking, an adaptive CPU scheduler, and useful performance measurements.
+AdaptiveOS is a small educational operating system for 32-bit x86. It supports Round Robin, an adaptive-quantum policy, and Priority Round Robin, with kernel counters that make their behavior observable in QEMU.
 
 The implementation is original. No source files, boot code, build scripts, or other implementation from the miniOS reference project are reused. The boot protocol is based on the published [GNU Multiboot specification](https://www.gnu.org/software/grub/manual/multiboot/multiboot.html).
 
@@ -16,13 +16,13 @@ The implementation is original. No source files, boot code, build scripts, or ot
 | Build tools | GCC, GNU Binutils (`ld`/assembler), GNU Make; GRUB tools and xorriso for ISO creation |
 | Run/test environment | Ubuntu or WSL with QEMU system emulation |
 | Repository license | MIT; see [`LICENSE`](LICENSE) |
-| Current milestone | Phase 7: scheduler testing and comparison in progress |
+| Current milestone | Three-policy scheduling comparison; wider fairness and stability checks remain |
 
 The kernel itself is freestanding C and assembly. Bash is used only by the host-side QEMU comparison script; it is not part of the kernel.
 
 ## Project status
 
-Phases 1–6 are implemented and verified. Phase 7 now includes a repeatable QEMU comparison script and a manual workload checklist. The comparison script has been exercised in QEMU; the broader fairness and stability test matrix remains incomplete.
+Phases 1–6 are implemented and verified. The kernel now includes Priority Round Robin alongside Round Robin and Adaptive. A repeatable QEMU script compares all three policies; broader fairness and stability testing remains incomplete.
 
 | Phase | Status | What is available |
 |---|---|---|
@@ -33,7 +33,9 @@ Phases 1–6 are implemented and verified. Phase 7 now includes a repeatable QEM
 | 4. Adaptive scheduling | Complete | Measured per-task quantum adjustment with Round Robin kept as a comparison mode. |
 | 5. Performance monitoring | Complete | Timer, scheduler, and per-task counters plus atomic `statsreset`; reset preserves task states and scheduler configuration. |
 | 6. Timed task blocking/wakeup | Complete | `task_sleep_ticks` blocks a task and the PIT wakes it when its countdown expires; `spawn sleep` demonstrates repeated sleep/wake cycles. |
-| 7. Scheduler testing and comparison | In progress | Repeatable RR/adaptive QEMU comparison and workload checklist are available; the complete fairness and stability matrix is not yet covered. |
+| 7. Scheduler testing and comparison | In progress | `tests/phase7_scheduler_compare.sh` compares RR and Adaptive; workload, fairness, and stability checks are partial. |
+| 8. Priority Round Robin | Implemented; user verified | `schedmode priority` selects highest effective priority, cycles among ties, and ages waiting tasks; `taskprio` sets static priorities. |
+| 9. Three-policy comparison | In progress | `tests/phase8_scheduler_compare.sh` runs matched RR, Adaptive, and Priority RR windows in QEMU. |
 
 ## What runs today
 
@@ -44,6 +46,7 @@ Phases 1–6 are implemented and verified. Phase 7 now includes a repeatable QEM
 - Tasks execute as ring-0 kernel code in one shared address space. The timer interrupt saves the current register state and stack; the scheduler selects a saved task context to resume.
 - Tasks can block for a requested number of PIT ticks. The timer wakes them at the end of the countdown; `spawn sleep` exercises this path repeatedly.
 - Round Robin is the default policy. Adaptive mode changes per-task time quanta based on recent measured CPU bursts, voluntary yields, and runnable wait age.
+- Priority Round Robin selects the highest effective-priority runnable task and uses cyclic order to break ties. A waiting task gains one effective-priority level for every 50 runnable wait ticks, up to level 3.
 - The shell reports task and scheduler counters. The console sleeps between serial polls so idle waiting does not count as CPU time.
 
 ## Architecture and trade-offs
@@ -111,7 +114,7 @@ The ISO target uses `grub-file`, `grub-mkrescue`, and `xorriso`. The direct kern
 | `about` | Print the OS name, version, and architecture. |
 | `ticks` | Show the PIT tick count and timer rate. |
 | `meminfo` | Show allocator arena, allocated, and remaining bytes. |
-| `tasks` | Show task IDs, states, names, CPU/wait ticks, yields, selections, assigned quantum, and smoothed workload signals. |
+| `tasks` | Show task IDs, states, names, CPU/wait ticks, yields, selections, assigned quantum, static/effective priority, and smoothed workload signals. |
 | `spawn cpu` | Create a CPU-bound kernel task. |
 | `spawn yield` | Create a task that frequently yields. |
 | `spawn once` | Create a finite task that exits when it finishes. |
@@ -122,11 +125,23 @@ The ISO target uses `grub-file`, `grub-mkrescue`, and `xorriso`. The direct kern
 | `schedmode` | Show the current scheduler policy. |
 | `schedmode rr` | Select baseline Round Robin. |
 | `schedmode adaptive` | Select adaptive scheduling. |
+| `schedmode priority` | Select Priority Round Robin. |
+| `taskprio <id> <1..3>` | Set a non-console task's static priority; higher numbers have higher priority. |
 | `schedquantum` | Show the base quantum in ticks. |
 | `schedquantum <1..100>` | Set the base quantum in PIT ticks. |
 | `statsreset` | Atomically reset timer, scheduler, and per-task counters without terminating tasks or changing the selected policy. |
 
 The serial command line supports Enter and backspace and remembers up to eight recent nonempty commands. The up/down arrow keys navigate history; down from the newest history entry restores the partially typed command.
+
+## Compare the scheduler policies
+
+From the repository root in Ubuntu/WSL, run:
+
+```sh
+bash tests/phase8_scheduler_compare.sh
+```
+
+The script runs the same three CPU-bound tasks, yielding task, and timed sleeper under Round Robin, Adaptive, and Priority Round Robin. It resets counters before each equal-length observation window and prints `tasks` and `schedinfo` output. Priority RR assigns the CPU workers priorities 3, 2, and 1; the other workers use priority 1. Increase each window with `TEST_SECONDS=5 bash tests/phase8_scheduler_compare.sh`. The script closes QEMU with a timeout after the snapshots. Compare the observed counters and task states; values vary with QEMU/host timing and do not by themselves establish a performance winner.
 
 ## Timed task blocking and wakeup
 
@@ -158,13 +173,17 @@ The policy applies these rules:
 
 The wait-age rule limits longer CPU-bound quanta for tasks that have already waited. Since selection remains cyclic Round Robin, a ready task is eventually selected; the adaptive policy changes dispatch length rather than priority or selection order.
 
-These are educational heuristics, not a claim of universally optimal scheduling. Samples use 10 ms PIT ticks, and EWMA smoothing means the policy reacts gradually. Sub-tick bursts are not measured precisely. There are no separate interactive queues or task priority classes.
+These are educational heuristics, not a claim of universally optimal scheduling. Samples use 10 ms PIT ticks, and EWMA smoothing means the policy reacts gradually. Sub-tick bursts are not measured precisely.
+
+### Priority Round Robin
+
+Priority Round Robin chooses the READY task with the highest effective priority. Static priority is an integer from 1 (lowest) to 3 (highest), set with `taskprio <id> <1..3>`; the console keeps its fixed priority. Tasks with equal effective priority are chosen cyclically in task-ID order. To reduce starvation, a task's effective priority increases by one for every 50 runnable wait ticks since its previous dispatch, capped at 3. This policy keeps the configured fixed quantum; it changes task selection order rather than adapting quantum length. `tasks` displays both `PRI` (static priority) and `EFF` (effective priority).
 
 ## Performance measurements
 
 `ticks` reports total PIT ticks. `schedinfo` separates scheduling decisions from actual context switches: selecting the currently running task can be a decision without a context switch. It also reports the active policy, base quantum, current task quantum, and number of adaptive quantum changes.
 
-`tasks` reports per-task CPU ticks, runnable waiting ticks, yields, selections, current quantum, smoothed CPU burst, and smoothed yield percentage. CPU and wait values have 10 ms resolution. They are tick counters, not CPU-utilization percentages. The `YIELD%` column is the smoothed rate of voluntary-yield dispatches. `statsreset` disables interrupts while it resets total timer ticks, scheduler counters, per-task counters, and adaptive EWMA history. It leaves task states, task IDs, base quantum, and active scheduler policy unchanged; active tasks continue from the reset point.
+`tasks` reports per-task CPU ticks, runnable waiting ticks, yields, selections, current quantum, static and effective priority, smoothed CPU burst, and smoothed yield percentage. CPU and wait values have 10 ms resolution. They are tick counters, not CPU-utilization percentages. The `YIELD%` column is the smoothed rate of voluntary-yield dispatches. `statsreset` disables interrupts while it resets total timer ticks, scheduler counters, per-task counters, and adaptive EWMA history. It leaves task states, task IDs, base quantum, priorities, and active scheduler policy unchanged; active tasks continue from the reset point.
 
 ## Observed milestone results
 
@@ -178,6 +197,8 @@ Phase 6 was clean-built and run in WSL/QEMU. Repeated `tasks` snapshots showed t
 
 The Phase 7 comparison script was run in QEMU with a two-second observation window per policy, three CPU-bound workers, one yielding worker, one timed sleeper, and a five-tick base quantum. The captured Round Robin snapshot reported 78 scheduling decisions, 78 context switches, and zero adaptive adjustments. The Adaptive snapshot reported 54 decisions, 54 context switches, and two quantum adjustments; captured CPU-worker quanta were five or ten ticks, and the yielding task's smoothed yield rate was 93%. These are observations from one short run; host timing and snapshot alignment can vary, so they do not demonstrate an overall performance improvement.
 
+The Priority Round Robin feature was clean-built and booted in QEMU. A smoke run confirmed the new policy command, priority-setting command, and `PRI`/`EFF` task columns; tasks configured at priorities 3, 2, and 1 showed different selection counts. The three-policy script was also smoke-tested with one-second windows: it emitted `tasks` and `schedinfo` snapshots for all policies and showed Priority RR applying the configured priorities and aging. These short observations verify command paths and counters, not a performance ranking.
+
 ## Limitations
 
 - This is a single-CPU kernel with no user mode, process isolation, or separate address spaces.
@@ -185,13 +206,13 @@ The Phase 7 comparison script was run in QEMU with a two-second observation wind
 - The memory allocator is a bump allocator with no free operation. Task stacks remain reserved after termination, and task slots are not reused; the task table supports 16 lifetime task IDs including the console.
 - Timed sleep is implemented, but there are no general event wait queues, blocking I/O primitives, mutexes, semaphores, or SMP support. The console's timer wait only avoids busy-waiting between serial polls.
 - Scheduler measurements use timer ticks and do not resolve activity shorter than a tick.
-- The complete workload/fairness/stability matrix has not yet been run; the Phase 7 script covers one mixed workload and the checklist describes the remaining manual scenarios.
+- The complete workload/fairness/stability matrix has not yet been run; scripts cover mixed workloads and the remaining manual scenarios are listed in `tests/README.md`.
 - The direct QEMU kernel target is verified; the GRUB ISO target still needs a successful build and boot check.
 
 ## Remaining work
 
-1. Run the Phase 7 comparison script and remaining workload checklist in the user's WSL/QEMU setup.
-2. Expand repeatable tests to cover single CPU-bound tasks, fairness/starvation, counter correctness, and repeated command use.
+1. Run `tests/phase8_scheduler_compare.sh` in the user's WSL/QEMU setup with a longer observation window.
+2. Expand repeatable tests to cover single CPU-bound tasks, long-term fairness/starvation, counter correctness, and repeated command use.
 3. Verify the GRUB ISO build and boot path when the needed tools are available.
 
 ## License and dependencies
