@@ -22,6 +22,21 @@ bash tests/phase8_scheduler_compare.sh
 
 This runs the same workload for equal windows under Round Robin, Adaptive, and Priority Round Robin. It gives the three CPU-bound tasks priorities 3, 2, and 1; the yielding and sleeping tasks use priority 1. The script resets counters and prints `tasks` and `schedinfo` after each window. Set `TEST_SECONDS=5` for five-second windows. Treat output as observed scheduler behavior, not a benchmark result.
 
+## Repeated independent trials for the report
+
+```sh
+bash tests/phase9_scheduler_trials.sh
+```
+
+This defaults to five trials, with a fresh kernel/QEMU boot for every policy in every trial. Each boot uses the same mixed workload, 128 MiB QEMU memory, a five-tick base quantum, and a three-second observation window. The script writes one raw serial capture per trial/policy under a timestamped `/tmp/adaptiveos-phase9-*` directory and prints each capture. Adjust the experiment with:
+
+```sh
+TRIALS=10 TEST_SECONDS=5 bash tests/phase9_scheduler_trials.sh
+RESULTS_DIR="$HOME/adaptiveos-results" bash tests/phase9_scheduler_trials.sh
+```
+
+Five trials means 15 QEMU boots. Preserve the raw files and record each policy's scheduling decisions and context switches from `schedinfo`, plus CPU, READY wait, yield, selection, and sleep-state data from `tasks`. Summarize trial-to-trial spread (for example, median and min/max) before making a performance claim. The test does not claim throughput or CPU utilization, and it is not a long-term starvation proof. It has been added as a reproducible test but its repeated runs must be performed in the target WSL environment before those results can be reported.
+
 ## Manual workload checklist
 
 Each scenario can be run in a fresh `make run-kernel` session. Use `statsreset` before observing counters. Wait a few seconds before taking `tasks` and `schedinfo` snapshots.

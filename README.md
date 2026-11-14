@@ -36,6 +36,7 @@ Phases 1–6 are implemented and verified. The kernel now includes Priority Roun
 | 7. RR/Adaptive testing | Complete | `tests/phase7_scheduler_compare.sh` compares both policies with matched mixed workloads; extended fairness and stability checks remain. |
 | 8. Priority Round Robin | Implemented; user verified | `schedmode priority` selects highest effective priority, cycles among ties, and ages waiting tasks; `taskprio` sets static priorities. |
 | 9. Three-policy comparison | Complete | `tests/phase8_scheduler_compare.sh` runs matched RR, Adaptive, and Priority RR windows in QEMU; the user ran it and reported counters. |
+| 10. Repeated scheduler trials | Test added; results pending | `tests/phase9_scheduler_trials.sh` runs five independent trials by default, with a fresh QEMU boot for each policy. Repeated measurements have not yet been collected. |
 
 ## What runs today
 
@@ -142,6 +143,14 @@ bash tests/phase8_scheduler_compare.sh
 ```
 
 The script runs the same three CPU-bound tasks, yielding task, and timed sleeper under Round Robin, Adaptive, and Priority Round Robin. It resets counters before each equal-length observation window and prints `tasks` and `schedinfo` output. Priority RR assigns the CPU workers priorities 3, 2, and 1; the other workers use priority 1. Increase each window with `TEST_SECONDS=5 bash tests/phase8_scheduler_compare.sh`. The script closes QEMU with a timeout after the snapshots. Compare the observed counters and task states; values vary with QEMU/host timing and do not by themselves establish a performance winner.
+
+For repeated, independent observations suitable for a fuller evaluation, run:
+
+```sh
+bash tests/phase9_scheduler_trials.sh
+```
+
+By default this runs five trials, restarting QEMU for each of the three policies in each trial, and saves raw serial captures under `/tmp/adaptiveos-phase9-*`. Set `TRIALS=10` or `TEST_SECONDS=5` to increase the run count or window. See [`tests/README.md`](tests/README.md) for what to record and how to interpret the results. The script is available, but repeated trial results are pending and are not claimed in this report.
 
 ## Timed task blocking and wakeup
 
