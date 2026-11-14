@@ -15,9 +15,10 @@ void kernel_main(u32 multiboot_magic, u32 multiboot_info)
 	}
 	interrupts_init();
 	memory_init(multiboot_magic, multiboot_info);
+	resource_lab_init();
 	scheduler_init();
 	timer_init();
-	console_write("CPU tables, exception gates, memory map, scheduler, and PIT initialized.\n");
+	console_write("CPU tables, exception gates, memory map, resource lab, scheduler, and PIT initialized.\n");
 	console_write("Scheduler ready (Round Robin default). Timer runs at 100 Hz.\n");
 	__asm__ volatile ("sti");
 	shell_run();

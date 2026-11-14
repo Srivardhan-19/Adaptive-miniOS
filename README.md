@@ -37,6 +37,7 @@ Phases 1–6 are implemented and verified. The kernel now includes Priority Roun
 | 8. Priority Round Robin | Implemented; user verified | `schedmode priority` selects highest effective priority, cycles among ties, and ages waiting tasks; `taskprio` sets static priorities. |
 | 9. Three-policy comparison | Complete | `tests/phase8_scheduler_compare.sh` runs matched RR, Adaptive, and Priority RR windows in QEMU; the user ran it and reported counters. |
 | 10. Repeated scheduler trials | Test added; results pending | `tests/phase9_scheduler_trials.sh` runs five independent trials by default, with a fresh QEMU boot for each policy. Repeated measurements have not yet been collected. |
+| 11. Resource safety lab | Implemented; WSL verification pending | `rescheck graph` performs a single-instance claim/allocation graph safety check; `rescheck banker` uses the multi-instance Banker safety algorithm and prints a safe sequence when one exists. These analyze entered scenarios rather than live task locks. |
 
 ## What runs today
 
@@ -49,6 +50,7 @@ Phases 1–6 are implemented and verified. The kernel now includes Priority Roun
 - Round Robin is the default policy. Adaptive mode changes per-task time quanta based on recent measured CPU bursts, voluntary yields, and runnable wait age.
 - Priority Round Robin selects the highest effective-priority runnable task and uses cyclic order to break ties. A waiting task gains one effective-priority level for every 50 runnable wait ticks, up to level 3.
 - The shell reports task and scheduler counters. The console sleeps between serial polls so idle waiting does not count as CPU time.
+- The shell includes a bounded resource-safety lab. You can enter process/resource totals, allocations, and maximum claims, then inspect a single-instance resource-allocation graph or run the Banker safety check for multiple instances.
 
 ## Architecture and trade-offs
 
@@ -131,6 +133,21 @@ The ISO target uses `grub-file`, `grub-mkrescue`, and `xorriso`. The direct kern
 | `schedquantum` | Show the base quantum in ticks. |
 | `schedquantum <1..100>` | Set the base quantum in PIT ticks. |
 | `statsreset` | Atomically reset timer, scheduler, and per-task counters without terminating tasks or changing the selected policy. |
+| `resinit <processes> <types>` | Create an analysis scenario for 1–5 processes and 1–5 resource types; each type begins with one instance. |
+| `restotal <resource-id> <instances>` | Set a resource type's total instance count (1–16). |
+| `resmax <process-id> <resource-id> <maximum>` | Record a process's declared maximum claim for that resource type. |
+| `resalloc <process-id> <resource-id> <units>` | Record the scenario's current allocation; it may not exceed the declared maximum or total. |
+| `resinfo` | Show total/available resources, allocations, and maximum claims. |
+| `rescheck graph` | For single-instance resource types, report SAFE if the claim/allocation graph has no cycle; report UNSAFE if it has one. |
+| `rescheck banker` | Run the multi-instance safety algorithm; report SAFE and a safe sequence, or UNSAFE and processes that could not finish. |
+
+### Resource safety lab
+
+The resource commands analyze a small, explicitly entered scenario stored in kernel memory. Processes in this model are labels `P0`–`P4`; they are not scheduler task IDs, and the values do not represent locks held by the live kernel tasks. `resinit` sets each resource total and each process maximum claim to one by default. Set larger totals with `restotal` before entering larger maximum claims, then enter current allocations with `resalloc`. This keeps the classic algorithms small and observable while the kernel still lacks a general resource manager and mutex implementation.
+
+For one instance of each resource type, `rescheck graph` builds a graph from assignment edges (resource to process) and remaining claim edges (process to resource). A cycle means the proposed allocation state is unsafe under those maximum-claim assumptions; it does not mean that the running kernel is currently deadlocked. For multiple instances, `rescheck banker` computes Available from total instances minus allocations, derives Need = Maximum − Allocation, and searches for a completion sequence. A safe sequence means each modeled process can finish in that order and release its allocation. Banker’s algorithm is an avoidance/safety check, not a deadlock detector or an automatic allocator.
+
+Use `resinit` to reset the scenario, then set totals, maximum claims, and allocations. The test script [`tests/phase11_resource_safety.sh`](tests/phase11_resource_safety.sh) checks a safe graph, a cyclic/unsafe single-instance graph, and the standard five-process, three-resource Banker example.
 
 The serial command line supports Enter and backspace and remembers up to eight recent nonempty commands. The up/down arrow keys navigate history; down from the newest history entry restores the partially typed command.
 

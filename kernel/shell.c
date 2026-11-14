@@ -212,8 +212,54 @@ static void write_number_cell(u32 value, u32 width)
 
 static void command_help(void)
 {
-	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once|sleep], stop <id>, taskprio <id> <1..3>, yield, schedinfo, schedmode [rr|adaptive|priority], schedquantum [ticks], statsreset\n");
+	console_write("Commands: help, clear, about, ticks, meminfo, tasks, spawn [cpu|yield|once|sleep], stop <id>, taskprio <id> <1..3>\n");
+	console_write("Scheduler: yield, schedinfo, schedmode [rr|adaptive|priority], schedquantum [ticks], statsreset\n");
+	console_write("Resources: resinit, restotal, resmax, resalloc, resinfo, rescheck [graph|banker]\n");
 	console_write("spawn cpu runs CPU-bound; yield yields often; once exits; sleep blocks for 10 ticks.\n");
+}
+
+static void command_resource_init(char *process_text, char *resource_text)
+{
+	u32 processes, resources;
+	if (!process_text || !resource_text || !parse_id(process_text, &processes) ||
+	    !parse_id(resource_text, &resources) ||
+	    !resource_lab_configure(processes, resources)) {
+		console_write("Usage: resinit <processes 1..5> <resource-types 1..5>\n");
+		return;
+	}
+	console_write("Resource scenario initialized; each resource type starts with one instance.\n");
+}
+
+static void command_resource_total(char *resource_text, char *units_text)
+{
+	u32 resource, units;
+	int ok;
+	if (!resource_text || !units_text || !parse_id(resource_text, &resource) ||
+	    !parse_id(units_text, &units)) {
+		console_write("Usage: restotal <resource-id> <instances 1..16>\n");
+		return;
+	}
+	ok = resource_lab_set_total(resource, units);
+	console_write(ok ? "Resource total updated.\n" :
+		"Invalid resource or instance count; total must fit current claims and allocations.\n");
+}
+
+static void command_resource_cell(char *process_text, char *resource_text,
+				  char *units_text, int set_maximum)
+{
+	u32 process, resource, units;
+	int ok;
+	if (!process_text || !resource_text || !units_text ||
+	    !parse_id(process_text, &process) || !parse_id(resource_text, &resource) ||
+	    !parse_id(units_text, &units)) {
+		console_write(set_maximum ? "Usage: resmax <process-id> <resource-id> <maximum>\n" :
+			"Usage: resalloc <process-id> <resource-id> <units>\n");
+		return;
+	}
+	ok = set_maximum ? resource_lab_set_maximum(process, resource, units) :
+		resource_lab_set_allocation(process, resource, units);
+	console_write(ok ? (set_maximum ? "Maximum claim updated.\n" : "Allocation updated.\n") :
+		"Invalid process/resource/value or allocation exceeds the declared maximum/total.\n");
 }
 
 static void command_meminfo(void)
@@ -462,6 +508,51 @@ static void run_command(char *command)
 			command_task_priority(id, priority);
 		else
 			console_write("Usage: taskprio <task-id> <1..3>\n");
+	} else if (strings_equal(verb, "resinit")) {
+		char *processes = next_word(&cursor);
+		char *resources = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_resource_init(processes, resources);
+		else
+			console_write("Usage: resinit <processes 1..5> <resource-types 1..5>\n");
+	} else if (strings_equal(verb, "restotal")) {
+		char *resource = next_word(&cursor);
+		char *instances = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_resource_total(resource, instances);
+		else
+			console_write("Usage: restotal <resource-id> <instances 1..16>\n");
+	} else if (strings_equal(verb, "resmax")) {
+		char *process = next_word(&cursor);
+		char *resource = next_word(&cursor);
+		char *maximum = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_resource_cell(process, resource, maximum, 1);
+		else
+			console_write("Usage: resmax <process-id> <resource-id> <maximum>\n");
+	} else if (strings_equal(verb, "resalloc")) {
+		char *process = next_word(&cursor);
+		char *resource = next_word(&cursor);
+		char *units = next_word(&cursor);
+		if (!next_word(&cursor))
+			command_resource_cell(process, resource, units, 0);
+		else
+			console_write("Usage: resalloc <process-id> <resource-id> <units>\n");
+	} else if (strings_equal(verb, "resinfo") && !next_word(&cursor)) {
+		resource_lab_show();
+	} else if (strings_equal(verb, "rescheck")) {
+		char *algorithm = next_word(&cursor);
+		if (next_word(&cursor)) {
+			console_write("Usage: rescheck [graph|banker]\n");
+		} else if (algorithm && strings_equal(algorithm, "graph")) {
+			if (!resource_lab_check_graph())
+				console_write("No resource scenario; use resinit first.\n");
+		} else if (algorithm && strings_equal(algorithm, "banker")) {
+			if (!resource_lab_check_banker())
+				console_write("No resource scenario; use resinit first.\n");
+		} else {
+			console_write("Usage: rescheck [graph|banker]\n");
+		}
 	} else if (strings_equal(verb, "yield") && !next_word(&cursor)) {
 		task_yield();
 		console_write("Console task yielded the CPU.\n");

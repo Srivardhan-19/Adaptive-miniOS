@@ -86,6 +86,14 @@ void exception_dispatch(u32 vector, u32 error);
 void memory_init(u32 multiboot_magic, u32 multiboot_info);
 void memory_get_stats(u32 *managed_bytes, u32 *used_bytes, u32 *free_bytes);
 void *kmalloc(u32 bytes);
+void resource_lab_init(void);
+int resource_lab_configure(u32 processes, u32 resource_types);
+int resource_lab_set_total(u32 resource, u32 instances);
+int resource_lab_set_maximum(u32 process, u32 resource, u32 units);
+int resource_lab_set_allocation(u32 process, u32 resource, u32 units);
+void resource_lab_show(void);
+int resource_lab_check_graph(void);
+int resource_lab_check_banker(void);
 void shell_run(void);
 
 #endif

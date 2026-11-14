@@ -37,6 +37,16 @@ RESULTS_DIR="$HOME/adaptiveos-results" bash tests/phase9_scheduler_trials.sh
 
 Five trials means 15 QEMU boots. Preserve the raw files and record each policy's scheduling decisions and context switches from `schedinfo`, plus CPU, READY wait, yield, selection, and sleep-state data from `tasks`. Summarize trial-to-trial spread (for example, median and min/max) before making a performance claim. The test does not claim throughput or CPU utilization, and it is not a long-term starvation proof. It has been added as a reproducible test but its repeated runs must be performed in the target WSL environment before those results can be reported.
 
+## Resource safety algorithms
+
+```sh
+bash tests/phase11_resource_safety.sh
+```
+
+This boots the kernel and checks three algorithm cases: a safe single-instance graph, an unsafe graph with a claim/allocation cycle, and the standard five-process, three-resource Banker example. Expected output includes `RAG safety check: SAFE state`, `RAG safety check: UNSAFE state`, and the Banker safe sequence `P1 -> P3 -> P4 -> P0 -> P2`. The script saves its serial transcript under `/tmp` and fails if an expected result is missing.
+
+The shell resource lab takes scenario data through `resinit`, `restotal`, `resmax`, and `resalloc`; run `resinfo` to inspect it. `rescheck graph` only accepts single-instance resource types. `rescheck banker` reports a safe sequence for multi-instance safety analysis. These are kernel-resident algorithm demonstrations over entered process labels, not runtime locks owned by scheduler tasks. Banker’s algorithm checks safety to avoid unsafe allocations; it does not detect a current deadlock.
+
 ## Manual workload checklist
 
 Each scenario can be run in a fresh `make run-kernel` session. Use `statsreset` before observing counters. Wait a few seconds before taking `tasks` and `schedinfo` snapshots.
